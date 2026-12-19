@@ -1,0 +1,157 @@
+@import "./tokens.css";
+
+@layer base {
+  html {
+    background-color: var(--bg-canvas);
+    color: var(--text-ink);
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background-color: transparent;
+    color: var(--text-ink);
+    overflow-x: hidden;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent-life);
+    outline-offset: 2px;
+    border-radius: 8px;
+  }
+}
+
+/* 高级浅色磨砂玻璃 Bento 卡片 */
+.glass-card {
+  background: var(--bg-surface);
+  backdrop-filter: blur(20px) saturate(145%);
+  -webkit-backdrop-filter: blur(20px) saturate(145%);
+  border: 1px solid var(--border-line);
+  box-shadow: var(--shadow-card);
+  transition: box-shadow 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 260ms ease,
+    transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.glass-card-interactive:hover {
+  box-shadow: var(--shadow-card-hover);
+  border-color: color-mix(in oklab, var(--accent-life) 42%, var(--border-line));
+  transform: translateY(-2px);
+}
+
+/* 动态流光渐变文字（用于 Hero 核心关键词） */
+@keyframes gradientShift {
+  0%, 100% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+}
+
+.gradient-text {
+  background: linear-gradient(120deg, var(--accent-life) 0%, #0284c7 45%, var(--accent-explore) 100%);
+  background-size: 200% 200%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: gradientShift 9s ease-in-out infinite;
+}
+
+.ticket-divider {
+  border-top: 1px dashed var(--border-line);
+}
+
+/* 柔和流光背景慢漂移 */
+@keyframes floatAura {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+  50% { transform: translate3d(28px, -18px, 0) scale(1.06); }
+}
+
+.aura-blob {
+  animation: floatAura 16s ease-in-out infinite;
+}
+
+@keyframes lampPulse {
+  0%, 100% { opacity: 0.45; transform: scale(0.92); }
+  50% { opacity: 1; transform: scale(1.22); }
+}
+
+.lamp-pulse {
+  animation: lampPulse 2.4s ease-in-out infinite;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Markdown 阅读区排版 */
+.prose-kardy {
+  line-height: 1.85;
+  color: var(--text-ink);
+}
+.prose-kardy h1,
+.prose-kardy h2,
+.prose-kardy h3 {
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  margin-top: 1.6em;
+  margin-bottom: 0.65em;
+  scroll-margin-top: 5.5rem;
+}
+.prose-kardy h2 { font-size: 1.35rem; }
+.prose-kardy h3 { font-size: 1.12rem; }
+.prose-kardy p { margin: 0.9em 0; }
+.prose-kardy ul,
+.prose-kardy ol {
+  margin: 0.85em 0;
+  padding-left: 1.4em;
+}
+.prose-kardy ul { list-style: disc; }
+.prose-kardy ol { list-style: decimal; }
+.prose-kardy blockquote {
+  margin: 1.1em 0;
+  padding: 0.75rem 1.05rem;
+  border-left: 3px solid var(--accent-life);
+  background: var(--bg-surface-subtle);
+  border-radius: 0 0.75rem 0.75rem 0;
+  color: var(--text-muted);
+}
+.prose-kardy code {
+  font-family: var(--font-mono);
+  font-size: 0.88em;
+  padding: 0.14rem 0.38rem;
+  border-radius: 0.35rem;
+  background: var(--bg-surface-subtle);
+}
+.prose-kardy pre {
+  margin: 1.1em 0;
+  padding: 0.95rem 1.1rem;
+  border-radius: 0.9rem;
+  background: var(--bg-surface-subtle);
+  border: 1px solid var(--border-line);
+  overflow-x: auto;
+}
+.prose-kardy pre code {
+  padding: 0;
+  background: transparent;
+}
+.prose-kardy a {
+  color: var(--accent-life);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  .aura-blob,
+  .lamp-pulse,
+  .gradient-text { animation: none !important; }
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}

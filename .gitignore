@@ -1,0 +1,26 @@
+# Dependencies & Virtual Environments
+frontend/node_modules/
+backend/.venv/
+**/__pycache__/
+*.py[cod]
+
+# Build & Cache Artifacts
+frontend/dist/
+frontend/tsconfig.tsbuildinfo
+backend/.pytest_cache/
+
+# Local Runtime Data & Secrets
+.env
+**/.env
+!**/.env.example
+backend/data/
+*.db
+*.sqlite3
+
+# Local Archives, IDE & OS Junk
+archives/
+.vscode/
+.idea/
+*.log
+.DS_Store
+Thumbs.db
