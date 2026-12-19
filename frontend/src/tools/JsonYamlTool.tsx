@@ -1,15 +1,34 @@
 import { useState } from 'react';
 import { Check, Copy } from 'lucide-react';
 
+function sortKeysDeep(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(sortKeysDeep);
+  }
+  if (value && typeof value === 'object') {
+    const entries = Object.entries(value as Record<string, unknown>).sort(([a], [b]) =>
+      a.localeCompare(b),
+    );
+    return Object.fromEntries(entries.map(([k, v]) => [k, sortKeysDeep(v)]));
+  }
+  return value;
+}
+
 export default function JsonYamlTool() {
-  const [raw, setRaw] = useState('{"site":"Kardy","stations":7,"theme":"morning-light-gradient"}');
+  const [raw, setRaw] = useState('{"site":"Kardy Space","theme":"morning-light","modules":["calendar","shelf","drop"]}');
   const [error, setError] = useState('');
   const [copied, setCopied] = useState(false);
 
-  const transform = (mode: 'pretty' | 'minify') => {
+  const transform = (mode: 'pretty' | 'minify' | 'sort') => {
     try {
       const parsed: unknown = JSON.parse(raw);
-      setRaw(mode === 'pretty' ? JSON.stringify(parsed, null, 2) : JSON.stringify(parsed));
+      if (mode === 'minify') {
+        setRaw(JSON.stringify(parsed));
+      } else if (mode === 'sort') {
+        setRaw(JSON.stringify(sortKeysDeep(parsed), null, 2));
+      } else {
+        setRaw(JSON.stringify(parsed, null, 2));
+      }
       setError('');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'JSON 解析失败');
@@ -32,6 +51,13 @@ export default function JsonYamlTool() {
           className="min-h-[36px] px-3.5 py-1.5 rounded-xl border border-line bg-surface-solid text-xs font-medium text-ink cursor-pointer"
         >
           压缩单行
+        </button>
+        <button
+          type="button"
+          onClick={() => transform('sort')}
+          className="min-h-[36px] px-3.5 py-1.5 rounded-xl border border-line bg-surface-solid text-xs font-medium text-ink cursor-pointer"
+        >
+          键名排序
         </button>
         <button
           type="button"

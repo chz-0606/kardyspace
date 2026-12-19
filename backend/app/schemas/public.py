@@ -35,6 +35,7 @@ class Link(BaseModel):
 class Tool(BaseModel):
     name: str
     detail: str = ""
+    note: str = ""
 
 
 class Uses(BaseModel):
@@ -90,7 +91,8 @@ class EntrySummary(BaseModel):
     first_published_at: datetime | None
     updated_at: datetime
     tags: list[str]
-    extra_meta: dict[Literal["tech_stack", "status", "language", "badge"], str | list[str]]
+    extra_meta: dict[Literal["tech_stack", "status", "language", "badge", "repo",
+                             "postcard_note", "postcard_location"], str | list[str]]
     content_md: str = ""
 
 
@@ -144,13 +146,66 @@ class Resource(BaseModel):
     my_take: str
     tips: str
     status: str
+    is_pinned: bool = False
+    icon_key: str = ""
+
+
+class ShelfItem(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    title: str
+    category: str
+    creator: str
+    status: str
+    rating: int
+    comment: str
+    cover_url: str
+    accent_color: str
+    occurred_at: date
+
+
+class Pickup(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    kind: Literal["text", "file"]
+    title: str
+    content_text: str
+    file_name: str
+    mime_type: str
+    size_bytes: int
+    expires_at: datetime | None
+    burn_after_read: bool
+    download_url: str | None = None
 
 
 class Event(BaseModel):
-    kind: Literal["entry", "photo", "milestone"]
+    kind: Literal["entry", "photo", "milestone", "anniversary"]
     title: str
     summary: str
     route: str
+    badge: str = ""
+    color_key: str = ""
+    icon_key: str = ""
+
+
+class UpcomingItem(BaseModel):
+    id: int
+    date: date
+    title: str
+    summary: str
+    kind: Literal["milestone", "anniversary"]
+    icon_key: str
+    color_key: str
+    days_left: int
+
+
+class OnThisDayItem(BaseModel):
+    year: int
+    date: date
+    kind: Literal["entry", "photo"]
+    title: str
+    summary: str
+    route: str
+    thumb_url: str | None
 
 
 class Frame(BaseModel):
@@ -173,6 +228,8 @@ class Timeline(BaseModel):
     heatmap: list[Heat]
     month_days: dict[str, list[Event]]
     filmstrip: list[Frame]
+    upcoming: list[UpcomingItem]
+    on_this_day: list[OnThisDayItem]
 
 
 class CalendarProjection(BaseModel):
@@ -208,3 +265,4 @@ class Search(BaseModel):
     entries: list[EntryHit]
     rolls: list[RollHit]
     resources: list[ResourceHit]
+    shelf: list[ShelfItem]

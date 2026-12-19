@@ -171,6 +171,11 @@ class CalendarItem(Visible, Base):
     id: Mapped[int] = col(primary_key=True)
     title: Mapped[str]
     kind: Mapped[str] = col(default="study")
+    color_key: Mapped[str] = col(default="")
+    icon_key: Mapped[str] = col(default="")
+    repeat_rule: Mapped[str] = col(default="none")
+    is_pinned: Mapped[bool] = col(default=False)
+    public_countdown: Mapped[bool] = col(default=False)
     plan_date: Mapped[date] = col(index=True)
     due_date: Mapped[date | None]
     is_done: Mapped[bool] = col(default=False)
@@ -203,5 +208,48 @@ class Resource(Visible, Base):
     my_take: Mapped[str] = col(default="")
     tips: Mapped[str] = col(default="")
     status: Mapped[str] = col(default="using")
+    is_pinned: Mapped[bool] = col(default=False)
+    icon_key: Mapped[str] = col(default="")
     created_at: Mapped[datetime] = col(default=now)
     first_published_at: Mapped[datetime | None]
+
+
+class ShelfItem(Visible, Base):
+    __tablename__ = "shelf_items"
+    __table_args__ = (
+        Visible.visibility_check(),
+        CheckConstraint("category IN ('movie','anime','book','game','music','other')"),
+        CheckConstraint("status IN ('favorite','doing','done','wishlist')"),
+        CheckConstraint("rating BETWEEN 1 AND 5"),
+    )
+    id: Mapped[int] = col(primary_key=True)
+    title: Mapped[str]
+    category: Mapped[str]
+    creator: Mapped[str] = col(default="")
+    status: Mapped[str] = col(default="favorite")
+    rating: Mapped[int] = col(default=5)
+    comment: Mapped[str] = col(default="")
+    cover_url: Mapped[str] = col(default="")
+    cover_media_id: Mapped[int | None] = col(ForeignKey("media_assets.id", ondelete="SET NULL"), index=True)
+    cover: Mapped[MediaAsset | None] = relationship()
+    accent_color: Mapped[str] = col(default="")
+    occurred_at: Mapped[date]
+    updated_at: Mapped[datetime] = col(default=now, onupdate=now)
+
+
+class DropItem(Base):
+    __tablename__ = "drop_items"
+    __table_args__ = (CheckConstraint("kind IN ('text','file')"),)
+    id: Mapped[int] = col(primary_key=True)
+    kind: Mapped[str]
+    title: Mapped[str] = col(default="")
+    content_text: Mapped[str] = col(default="")
+    file_name: Mapped[str] = col(default="")
+    mime_type: Mapped[str] = col(default="")
+    size_bytes: Mapped[int] = col(default=0)
+    object_key: Mapped[str | None]
+    pickup_code: Mapped[str | None] = col(unique=True, index=True)
+    expires_at: Mapped[datetime | None] = col(index=True)
+    burn_after_read: Mapped[bool] = col(default=False)
+    download_count: Mapped[int] = col(default=0)
+    created_at: Mapped[datetime] = col(default=now)

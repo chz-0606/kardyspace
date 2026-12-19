@@ -1,13 +1,44 @@
 import type { StationId } from '@/config/site';
 
 /**
- * 与 docs/api-contract.md 严格 1:1 对齐的接口类型定义
+ * 与 docs/api-contract.md (v2) 严格 1:1 对齐的前后端类型定义
  */
 
 export type EntryType = 'essay' | 'note' | 'til' | 'letter' | 'project' | 'vault';
 export type MaturityLevel = 'seed' | 'growing' | 'evergreen';
 export type Visibility = 'public' | 'private';
 export type PublishStatus = 'draft' | 'published';
+
+export type CalendarKind =
+  | 'milestone'
+  | 'study'
+  | 'course'
+  | 'project'
+  | 'life'
+  | 'event'
+  | 'anniversary'
+  | 'mood';
+
+export type CalendarColorKey = '' | 'amber' | 'mint' | 'sky' | 'violet' | 'rose' | 'slate';
+
+export type CalendarIconKey =
+  | ''
+  | 'star'
+  | 'flag'
+  | 'camera'
+  | 'book'
+  | 'coffee'
+  | 'heart'
+  | 'cake'
+  | 'sparkles'
+  | 'code'
+  | 'music'
+  | 'gamepad'
+  | 'plane';
+
+export type ShelfCategory = 'movie' | 'anime' | 'book' | 'game' | 'music' | 'other';
+export type ShelfStatus = 'favorite' | 'doing' | 'done' | 'wishlist';
+export type ShelfAccent = '' | 'sky' | 'mint' | 'peach' | 'violet' | 'rose' | 'ink';
 
 export interface NowSnapshot {
   headline: string;
@@ -84,13 +115,14 @@ export interface PaginatedResponse<T> {
 }
 
 export interface ExifPublic {
-  camera?: string;
-  lens?: string;
-  focal_length?: string;
-  aperture?: string;
-  shutter?: string;
-  iso?: string;
-  location?: string;
+  camera?: string | null;
+  lens?: string | null;
+  focal_length?: string | null;
+  aperture?: string | null;
+  shutter?: string | null;
+  iso?: string | null;
+  shot_at?: string | null;
+  location?: string | null;
 }
 
 export interface PublicPhotoRoll {
@@ -121,11 +153,34 @@ export interface PublicPhoto {
 }
 
 export interface TimelineDayEvent {
-  kind: 'entry' | 'photo' | 'milestone';
+  kind: 'entry' | 'photo' | 'milestone' | 'anniversary';
   title: string;
   summary: string;
   route: string;
   badge?: string;
+  color_key?: CalendarColorKey;
+  icon_key?: CalendarIconKey;
+}
+
+export interface UpcomingEvent {
+  id: number;
+  date: string;
+  title: string;
+  summary: string;
+  kind: string;
+  icon_key: CalendarIconKey;
+  color_key: CalendarColorKey;
+  days_left: number;
+}
+
+export interface OnThisDayItem {
+  year: number;
+  date: string;
+  kind: 'photo' | 'entry';
+  title: string;
+  summary: string;
+  route: string;
+  thumb_url: string | null;
 }
 
 export interface FilmstripFrame {
@@ -143,6 +198,8 @@ export interface FilmstripFrame {
 export interface PublicTimelineResponse {
   heatmap: { date: string; count: number }[];
   month_days: Record<string, TimelineDayEvent[]>;
+  upcoming: UpcomingEvent[];
+  on_this_day: OnThisDayItem[];
   filmstrip: FilmstripFrame[];
 }
 
@@ -150,17 +207,81 @@ export interface PublicResource {
   id: number;
   name: string;
   url: string;
-  category: 'dev' | 'design' | 'robotics' | 'photo' | 'reading';
+  category: string;
   my_take: string;
   tips: string;
   status: 'using' | 'occasional' | 'archived';
+  is_pinned?: boolean;
+  icon_key?: string;
+}
+
+export interface PublicShelfItem {
+  id: number;
+  title: string;
+  category: ShelfCategory;
+  creator: string;
+  status: ShelfStatus;
+  rating: number;
+  comment: string;
+  cover_url: string;
+  accent_color: ShelfAccent;
+  occurred_at: string;
+}
+
+export interface OwnerShelfItem extends PublicShelfItem {
+  cover_media_id: number | null;
+  visibility: Visibility;
+  updated_at?: string;
+}
+
+export interface DropItem {
+  id: number;
+  kind: 'text' | 'file';
+  title: string;
+  content_text: string;
+  file_name: string;
+  mime_type: string;
+  size_bytes: number;
+  pickup_code: string | null;
+  expires_at: string | null;
+  burn_after_read: boolean;
+  download_count: number;
+  created_at: string;
+  download_url?: string | null;
+}
+
+export interface PublicDropPickup {
+  id?: number;
+  kind: 'text' | 'file';
+  title: string;
+  content_text: string;
+  file_name: string;
+  mime_type: string;
+  size_bytes: number;
+  expires_at: string | null;
+  burn_after_read: boolean;
+  download_url: string | null;
 }
 
 export interface SearchResultGroup {
-  entries: { slug: string; title: string; station_id: StationId; entry_type: EntryType; route: string; summary: string }[];
-  rolls: { slug: string; title: string; location: string; route: string }[];
+  entries: {
+    id?: number;
+    slug: string;
+    title: string;
+    station_id: StationId;
+    entry_type: EntryType;
+    route: string;
+    edit_route?: string;
+    visibility?: Visibility;
+    publish_status?: PublishStatus;
+    summary: string;
+  }[];
+  rolls: { id?: number; slug: string; title: string; location: string; route: string; visibility?: Visibility }[];
   resources: { id: number; name: string; my_take: string; url: string }[];
-  vault?: { id: number; title: string; summary: string }[];
+  shelf?: { id: number; title: string; category: ShelfCategory; comment: string; route?: string }[];
+  vault?: { id: number; title: string; summary: string; edit_route?: string }[];
+  photos?: { id: number; title: string; series_tag?: string; route?: string }[];
+  calendar?: { id: number; title: string; plan_date?: string; route?: string }[];
 }
 
 export interface AuthStateResponse {
@@ -173,6 +294,8 @@ export interface OwnerEntry extends PublicEntryDetail {
   visibility: Visibility;
   publish_status: PublishStatus;
   draft_content_md: string | null;
+  cover_media_id?: number | null;
+  media_ids?: number[];
   version: number;
   featured_in_film: boolean;
   is_pinned: boolean;
@@ -181,7 +304,7 @@ export interface OwnerEntry extends PublicEntryDetail {
 export interface OwnerCalendarItem {
   id: number;
   title: string;
-  kind: 'milestone' | 'study' | 'course' | 'project' | 'life' | 'event';
+  kind: CalendarKind;
   plan_date: string;
   due_date: string | null;
   is_done: boolean;
@@ -192,6 +315,11 @@ export interface OwnerCalendarItem {
   source_entry_id: number | null;
   output_entry_id: number | null;
   note: string;
+  color_key: CalendarColorKey;
+  icon_key: CalendarIconKey;
+  repeat_rule: 'none' | 'yearly';
+  is_pinned: boolean;
+  public_countdown: boolean;
 }
 
 export interface OwnerPhotoRoll {
@@ -225,6 +353,7 @@ export interface OwnerPhoto {
   height?: number;
   exif_public?: ExifPublic;
   dominant_color?: 'warm' | 'blue' | 'green' | 'mono' | 'neutral';
+  effective_public?: boolean;
 }
 
 export interface OwnerResource extends PublicResource {
@@ -242,6 +371,7 @@ export interface MediaUploadResult {
   height: number;
   thumb_url: string;
   display_url: string;
+  public_display_url?: string | null;
   exif_public: ExifPublic;
   dominant_color: 'warm' | 'blue' | 'green' | 'mono' | 'neutral';
 }

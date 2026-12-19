@@ -39,8 +39,22 @@
 
 .glass-card-interactive:hover {
   box-shadow: var(--shadow-card-hover);
-  border-color: color-mix(in oklab, var(--accent-life) 42%, var(--border-line));
-  transform: translateY(-2px);
+  border-color: color-mix(in oklab, var(--accent-life) 45%, var(--border-line));
+  transform: translateY(-3px);
+}
+
+/* 跟随鼠标位置的 1.5px 虹彩流光边框遮罩 */
+.spotlight-border-ring {
+  padding: 1.5px;
+  background: var(--spotlight-border);
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  mask-composite: exclude;
 }
 
 /* 动态流光渐变文字（用于 Hero 核心关键词） */

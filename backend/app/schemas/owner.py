@@ -1,9 +1,9 @@
 from datetime import date, datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, create_model
+from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field, create_model
 
-from app.schemas.public import Exif, Profile, Station
+from app.schemas.public import Exif, Pickup, Profile, Station
 
 Visibility = Literal["public", "private"]
 Slug = Annotated[str, Field(pattern=r"^[\p{L}\p{N}_-]{1,160}$")]
@@ -85,11 +85,22 @@ class PhotoOut(PhotoCreate):
     first_published_at: datetime | None
     thumb_url: str
     display_url: str
+    width: int
+    height: int
+    exif_public: Exif
+    dominant_color: str
+    effective_public: bool
 
 
 class CalendarCreate(Write):
     title: Title
-    kind: Literal["study", "course", "project", "life", "event", "milestone"] = "study"
+    kind: Literal["study", "course", "project", "life", "event", "milestone", "anniversary", "mood"] = "study"
+    color_key: Literal["", "amber", "mint", "sky", "violet", "rose", "slate"] = ""
+    icon_key: Literal["", "star", "flag", "camera", "book", "coffee", "heart", "cake",
+                      "sparkles", "code", "music", "gamepad", "plane"] = ""
+    repeat_rule: Literal["none", "yearly"] = "none"
+    is_pinned: bool = False
+    public_countdown: bool = False
     plan_date: date
     due_date: date | None = None
     is_done: bool = False
@@ -100,14 +111,29 @@ class CalendarCreate(Write):
     output_entry_id: int | None = None
     note: str = ""
 
+
 class CalendarOut(CalendarCreate):
     id: int
     completed_at: datetime | None
 
 
+class Promote(Write):
+    entry_type: Literal["til", "note"] = "til"
+
+
+def normalize_url(value: str) -> str:
+    scheme, target = value.split("://", 1)
+    return scheme.lower() + "://" + target
+
+
+WebURL = Annotated[str, Field(pattern=r"(?i)^https?://\S+$", max_length=4096), AfterValidator(normalize_url)]
+
+
 class ResourceCreate(Write):
     name: Title
-    url: str = Field(pattern=r"^https?://\S+$", max_length=4096)
+    url: WebURL
+    is_pinned: bool = False
+    icon_key: str = ""
     category: str = "dev"
     my_take: str = ""
     tips: str = ""
@@ -117,6 +143,43 @@ class ResourceCreate(Write):
 
 class ResourceOut(ResourceCreate):
     id: int
+    created_at: datetime
+
+
+class ShelfCreate(Write):
+    title: Title
+    category: Literal["movie", "anime", "book", "game", "music", "other"]
+    creator: str = ""
+    status: Literal["favorite", "doing", "done", "wishlist"] = "favorite"
+    rating: int = Field(5, ge=1, le=5)
+    comment: str = ""
+    cover_url: Literal[""] | WebURL = ""
+    cover_media_id: int | None = None
+    accent_color: str = ""
+    visibility: Visibility = "private"
+    occurred_at: date
+
+
+class ShelfOut(ShelfCreate):
+    id: int
+    updated_at: datetime
+
+
+TTL = Annotated[int, Field(ge=1, le=365 * 24 * 100)]
+
+
+class DropText(Write):
+    title: str = Field("", max_length=300)
+    content_text: str = Field(min_length=1)
+    ttl_hours: TTL | None = None
+    generate_code: bool = False
+    burn_after_read: bool = False
+
+
+class DropOut(Pickup):
+    id: int
+    pickup_code: str | None
+    download_count: int
     created_at: datetime
 
 
@@ -130,6 +193,7 @@ class MediaAssetOut(Write):
     height: int
     thumb_url: str
     display_url: str
+    public_display_url: str | None = None
     exif_public: Exif
     dominant_color: str
 
@@ -141,7 +205,7 @@ def partial(model, **extra):
         annotation = field.rebuild_annotation()
         if name == "slug":
             annotation = Slug
-        if name in ("occurred_at", "shot_at"):
+        if name in ("occurred_at", "shot_at") and model is not ShelfCreate:
             annotation = datetime
         fields[name] = (annotation, None)
     return create_model(model.__name__.replace("Create", "Patch"), __base__=Write, **fields, **extra)
@@ -152,3 +216,4 @@ RollPatch = partial(RollCreate)
 PhotoPatch = partial(PhotoCreate)
 CalendarPatch = partial(CalendarCreate)
 ResourcePatch = partial(ResourceCreate)
+ShelfPatch = partial(ShelfCreate)

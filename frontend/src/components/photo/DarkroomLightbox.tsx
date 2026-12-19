@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ChevronLeft, ChevronRight, Eye, EyeOff, RotateCw, X } from 'lucide-react';
 import { formatCnDate, formatExifLine } from '@/lib/utils';
 import type { PublicPhoto } from '@/types/api';
@@ -24,12 +25,23 @@ export function DarkroomLightbox({
 }: DarkroomLightboxProps) {
   const [showExif, setShowExif] = useState(true);
   const [flipped, setFlipped] = useState(false);
+  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const touchStartXRef = useRef<number | null>(null);
 
   const photo = photos[currentIndex];
 
   useEffect(() => {
     setFlipped(false);
   }, [currentIndex]);
+
+  // 焦点管理：打开自动聚焦关闭按钮，退出恢复触发前焦点
+  useEffect(() => {
+    const previous = document.activeElement as HTMLElement | null;
+    closeBtnRef.current?.focus();
+    return () => {
+      previous?.focus?.();
+    };
+  }, []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -41,11 +53,11 @@ export function DarkroomLightbox({
     return () => window.removeEventListener('keydown', onKey);
   }, [currentIndex, photos.length, onClose, onChangeIndex]);
 
-  if (!photo) return null;
+  if (!photo || typeof document === 'undefined') return null;
 
   const exifLine = formatExifLine(photo.exif_public);
 
-  return (
+  return createPortal(
     <div
       className="fixed inset-0 z-50 bg-[#0b0d0e]/95 text-[#f3f1ea] backdrop-blur-md flex flex-col"
       role="dialog"
@@ -78,6 +90,7 @@ export function DarkroomLightbox({
             <span className="hidden sm:inline">{showExif ? '纯净看图' : '显示 EXIF'}</span>
           </button>
           <button
+            ref={closeBtnRef}
             type="button"
             onClick={onClose}
             aria-label="关闭灯箱"
@@ -88,8 +101,23 @@ export function DarkroomLightbox({
         </div>
       </div>
 
-      {/* 中央画面或背面明信片 */}
-      <div className="flex-1 relative flex items-center justify-center p-4 sm:p-8 overflow-hidden">
+      {/* 中央画面或背面明信片（支持移动端左右滑切图） */}
+      <div
+        className="flex-1 relative flex items-center justify-center p-4 sm:p-8 overflow-hidden"
+        onTouchStart={(e) => {
+          touchStartXRef.current = e.touches[0]?.clientX ?? null;
+        }}
+        onTouchEnd={(e) => {
+          const startX = touchStartXRef.current;
+          const endX = e.changedTouches[0]?.clientX ?? null;
+          touchStartXRef.current = null;
+          if (startX === null || endX === null || photos.length <= 1) return;
+          const dx = endX - startX;
+          if (Math.abs(dx) > 52) {
+            onChangeIndex((currentIndex + (dx < 0 ? 1 : -1) + photos.length) % photos.length);
+          }
+        }}
+      >
         {photos.length > 1 && (
           <button
             type="button"
@@ -146,6 +174,7 @@ export function DarkroomLightbox({
           <div className="text-white/80">{exifLine || 'EXIF 已保留白名单字段'}</div>
         </div>
       )}
-    </div>
+    </div>,
+    document.body,
   );
 }

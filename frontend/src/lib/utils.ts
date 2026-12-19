@@ -1,5 +1,6 @@
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
+import { toLocalDateIso } from '@/lib/date';
 import type { ExifPublic, MaturityLevel } from '@/types/api';
 
 /** 合并 Tailwind v4 类名并自动去重冲突类 */
@@ -7,18 +8,20 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
-/** 格式化 YYYY-MM-DD 为易读中文日期（如 2026 年 12 月 18 日） */
+/** 格式化日期（自动按东八区归日）为易读中文日期（如 2026 年 12 月 19 日） */
 export function formatCnDate(iso?: string | null): string {
   if (!iso) return '';
-  const match = iso.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  const localIso = toLocalDateIso(iso);
+  const match = localIso.match(/^(\d{4})-(\d{2})-(\d{2})/);
   if (!match) return iso;
   return `${match[1]} 年 ${Number(match[2])} 月 ${Number(match[3])} 日`;
 }
 
-/** 格式化为简短胶片日期码（如 12/18） */
+/** 格式化为简短日期码（如 12/19，自动按东八区归日） */
 export function formatShortDate(iso?: string | null): string {
   if (!iso) return '';
-  const match = iso.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  const localIso = toLocalDateIso(iso);
+  const match = localIso.match(/^(\d{4})-(\d{2})-(\d{2})/);
   if (!match) return iso;
   return `${match[2]}/${match[3]}`;
 }
@@ -44,3 +47,9 @@ export const COLOR_TONE_LABELS: Record<string, string> = {
   mono: '黑白光影',
   neutral: '清透中性',
 };
+
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}

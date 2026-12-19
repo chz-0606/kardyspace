@@ -3,7 +3,7 @@ import hmac
 import secrets
 from collections import OrderedDict, deque
 from datetime import timedelta
-from threading import Lock
+from threading import RLock
 from time import monotonic
 
 from argon2 import PasswordHasher
@@ -17,7 +17,7 @@ from app.models import Session, User
 
 hasher = PasswordHasher(time_cost=3, memory_cost=65536, parallelism=1)
 # 单站主，限制 Argon2 同时消耗的内存。失败窗口按来源地址计数。
-login_lock = Lock()
+login_lock = RLock()
 failures: OrderedDict[str, deque] = OrderedDict()
 SESSION_COOKIE = "session"
 CSRF_COOKIE = "csrf_token"
@@ -34,7 +34,7 @@ def authenticate(db, ip, username, password):
             failures.popitem(last=False)
         if len(attempts) >= 5:
             raise HTTPException(429, "登录失败次数过多，请稍后重试")
-        user = db.get(User, 1)
+        user = db.get(User, 1, with_for_update=True)
         if user:
             try:
                 if hasher.verify(user.password_hash, password) and user.username == username:

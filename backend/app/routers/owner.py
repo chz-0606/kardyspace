@@ -12,13 +12,15 @@ from starlette.formparsers import MultiPartException
 
 from app.core.database import SessionLocal, get_db, now, utc
 from app.core.security import require_owner
-from app.models import CalendarItem, Entry, MediaAsset, Photo, PhotoRoll, Resource, Tag, User
+from app.models import (CalendarItem, DropItem, Entry, MediaAsset, Photo, PhotoRoll, Resource,
+                        ShelfItem, Tag, User, entry_tags, media_refs, photo_tags)
 from app.schemas import owner as schema
 from app.schemas.public import Profile
+from app.services import drops
 from app.services.media_pipeline import MAX_BYTES, save_media
 from app.services.search import search
 from app.services.storage import storage
-from app.services.visibility import locked
+from app.services.visibility import locked, publish_media
 
 
 def authorize(request):
@@ -26,9 +28,9 @@ def authorize(request):
         require_owner(request, db)
 
 
-async def limited_form(request):
+async def limited_form(request, max_fields, max_bytes):
     # 对分块传输也限制总量。用解析器自己的异常让它关闭已创建的临时文件。
-    limit = MAX_BYTES + 65536
+    limit = max_bytes + 65536
     length = request.headers.get("content-length", "")
     if length.isdecimal() and int(length) > limit:
         raise HTTPException(413, "上传请求过大")
@@ -44,7 +46,7 @@ async def limited_form(request):
 
     bounded = Request(request.scope, receive=receive)
     try:
-        await bounded.form(max_files=1, max_fields=2, max_part_size=4096)
+        await bounded.form(max_files=1, max_fields=max_fields, max_part_size=4096)
     except StarletteHTTPException as exc:
         if received > limit:
             raise HTTPException(413, "上传请求过大") from exc
@@ -60,9 +62,12 @@ class OwnerRoute(APIRoute):
         async def guarded(request: Request):
             await run_in_threadpool(authorize, request)
             if request.headers.get("content-type", "").lower().startswith("multipart/form-data"):
-                if self.endpoint is not upload:
+                if self.endpoint not in (upload, upload_drop):
                     raise HTTPException(400, "仅上传接口接受文件")
-                request = await limited_form(request)
+                if self.endpoint is upload_drop:
+                    request = await limited_form(request, 4, drops.MAX_BYTES)
+                else:
+                    request = await limited_form(request, 2, MAX_BYTES)
             return await handler(request)
         return guarded
 
@@ -83,16 +88,22 @@ def columns(row):
 
 
 def media_urls(media):
-    return {"thumb_url": storage.url(media.thumb_key), "display_url": storage.url(media.display_key)}
+    base = f"/api/owner/media/{media.id}"
+    return {"thumb_url": base + "/thumb", "display_url": base + "/display"}
 
 
 def view(row):
     if isinstance(row, Entry):
         return schema.EntryOut(**columns(row), tags=[t.name for t in row.tags], is_locked=locked(row, now()),
                                media_ids=[m.id for m in row.media],
-                               cover_url=storage.url(row.cover.thumb_key) if row.cover else None)
+                               cover_url=media_urls(row.cover)["thumb_url"] if row.cover else None)
     if isinstance(row, Photo):
-        return schema.PhotoOut(**columns(row), tags=[t.name for t in row.tags], **media_urls(row.media))
+        media = row.media
+        visible = (row.visibility == media.visibility == "public" and
+                   (row.roll_id is None or row.roll.visibility == "public"))
+        return schema.PhotoOut(**columns(row), tags=[t.name for t in row.tags], **media_urls(media),
+                               width=media.width, height=media.height, exif_public=media.exif_public,
+                               dominant_color=media.dominant_color, effective_public=visible)
     return row
 
 
@@ -120,6 +131,11 @@ def save(db, row, data):
             continue
         setattr(row, key, utc(value) if isinstance(value, datetime) else value)
 
+    if row.visibility == "public":
+        if isinstance(row, Photo) and ("visibility" in values or "media_id" in values):
+            publish_media(db, media)
+        if isinstance(row, ShelfItem) and row.cover_media_id and ("visibility" in values or "cover_media_id" in values):
+            publish_media(db, get(db, MediaAsset, row.cover_media_id))
     if isinstance(row, Entry):
         if row.entry_type == "vault" and row.visibility == "public":
             raise HTTPException(400, "储物间条目必须为私密")
@@ -192,8 +208,20 @@ def upload(db: DB, file: UploadFile = File(...), usage_type: Literal["photo", "a
         raise HTTPException(400, "储物间媒体必须为私密")
     asset = save_media(db, file.file, usage_type, visibility)
     db.commit()
-    return {**{k: getattr(asset, k) for k in schema.MediaAssetOut.model_fields if k not in ("thumb_url", "display_url")},
-            **media_urls(asset)}
+    return {**{k: getattr(asset, k) for k in schema.MediaAssetOut.model_fields
+               if k not in ("thumb_url", "display_url", "public_display_url")},
+            **media_urls(asset),
+            "public_display_url": storage.url(asset.display_key) if asset.visibility == "public" else None}
+
+
+@router.get("/media/{id}/thumb")
+def thumb(id: int, db: DB):
+    return storage.serve(get(db, MediaAsset, id).thumb_key, "image/webp")
+
+
+@router.get("/media/{id}/display")
+def display(id: int, db: DB):
+    return storage.serve(get(db, MediaAsset, id).display_key, "image/webp")
 
 
 @router.get("/media/{id}/original")
@@ -224,7 +252,7 @@ def delete_roll(id: int, db: DB):
 
 @router.get("/photos", response_model=list[schema.PhotoOut])
 def photos(db: DB):
-    stmt = select(Photo).options(selectinload(Photo.tags), selectinload(Photo.media))
+    stmt = select(Photo).options(selectinload(Photo.tags), selectinload(Photo.media), selectinload(Photo.roll))
     return [view(p) for p in db.scalars(stmt.order_by(Photo.sort_order, Photo.id.desc()))]
 
 
@@ -264,13 +292,13 @@ def delete_item(id: int, db: DB):
 
 
 @router.post("/calendar/{id}/promote-draft", response_model=schema.EntryOut)
-def promote(id: int, db: DB):
+def promote(id: int, db: DB, data: schema.Promote | None = None):
     # 首句 UPDATE 获取写锁（SQLite 也有效），后到的请求会在提交后读取同一个输出。
     db.execute(update(CalendarItem).where(CalendarItem.id == id).values(is_done=True))
     item = get(db, CalendarItem, id)
     item.completed_at = item.completed_at or now()
     if item.output_entry_id is None:
-        draft = Entry(slug=f"plan-{id}-{uuid4().hex}", station_id="library", entry_type="note",
+        draft = Entry(slug=f"plan-{id}-{uuid4().hex}", station_id="library", entry_type=data.entry_type if data else "til",
                       title=item.title, content_md=item.note, publish_status="draft", visibility="private")
         db.add(draft)
         db.flush()
@@ -299,6 +327,68 @@ def edit_resource(id: int, data: schema.ResourcePatch, db: DB):
 @router.delete("/resources/{id}")
 def delete_resource(id: int, db: DB):
     return remove(db, Resource, id)
+
+
+@router.get("/shelf", response_model=list[schema.ShelfOut])
+def shelf(db: DB):
+    return db.scalars(select(ShelfItem).order_by(ShelfItem.occurred_at.desc(), ShelfItem.id.desc())).all()
+
+
+@router.post("/shelf", response_model=schema.ShelfOut)
+def create_shelf(data: schema.ShelfCreate, db: DB):
+    return save(db, ShelfItem(), data)
+
+
+@router.patch("/shelf/{id}", response_model=schema.ShelfOut)
+def edit_shelf(id: int, data: schema.ShelfPatch, db: DB):
+    return save(db, get(db, ShelfItem, id), data)
+
+
+@router.delete("/shelf/{id}")
+def delete_shelf(id: int, db: DB):
+    return remove(db, ShelfItem, id)
+
+
+@router.get("/drops", response_model=list[schema.DropOut])
+def list_drops(db: DB):
+    return [drops.owner_view(row) for row in drops.active_items(db)]
+
+
+@router.post("/drops/text", response_model=schema.DropOut)
+def drop_text(data: schema.DropText, db: DB):
+    return drops.create(db, kind="text", size_bytes=len(data.content_text.encode()), mime_type="text/plain",
+                        **data.model_dump())
+
+
+@router.post("/drops/file", response_model=schema.DropOut)
+def upload_drop(db: DB, file: UploadFile = File(...), title: str = Form("", max_length=300),
+                ttl_hours: schema.TTL | None = Form(None), generate_code: bool = Form(False),
+                burn_after_read: bool = Form(False)):
+    return drops.upload(db, file, title, ttl_hours=ttl_hours, generate_code=generate_code,
+                        burn_after_read=burn_after_read)
+
+
+@router.get("/drops/{id}/download")
+def download_drop(id: int, db: DB):
+    return drops.download(db, get(db, DropItem, id))
+
+
+@router.delete("/drops/{id}")
+def delete_drop(id: int, db: DB):
+    drops.remove(db, get(db, DropItem, id))
+    return {"ok": True}
+
+
+@router.get("/export")
+def export(db: DB):
+    owner = get(db, User, 1)
+    result = {"username": owner.username, "profile": Profile.model_validate(owner.profile_json)}
+    for model in (Entry, Tag, PhotoRoll, Photo, MediaAsset, Resource, CalendarItem, ShelfItem, DropItem):
+        rows = drops.active_items(db) if model is DropItem else db.scalars(select(model).order_by(model.id))
+        result[model.__tablename__] = [columns(row) for row in rows]
+    for table in (entry_tags, photo_tags, media_refs):
+        result[table.name] = [dict(row) for row in db.execute(select(table)).mappings()]
+    return result
 
 
 @router.get("/search")

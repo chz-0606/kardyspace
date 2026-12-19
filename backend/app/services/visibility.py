@@ -3,7 +3,7 @@ from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import joinedload, selectinload
 
 from app.core.database import LOCAL, now, utc
-from app.models import Entry, MediaAsset, Photo, PhotoRoll, media_refs
+from app.models import Entry, MediaAsset, Photo, PhotoRoll, ShelfItem, media_refs
 from app.schemas import public as out
 from app.services.storage import storage
 
@@ -37,19 +37,33 @@ def photos():
     ).options(joinedload(Photo.media), joinedload(Photo.roll))
 
 
+def entry_reference(media_id):
+    return or_(Entry.cover_media_id == media_id, Entry.id.in_(
+        select(media_refs.c.entry_id).where(media_refs.c.media_id == media_id)))
+
+
+def publish_media(db, asset):
+    if asset.usage_type != "vault" and not db.scalar(select(
+            select(Entry.id).where(entry_reference(asset.id), Entry.visibility == "private").exists())):
+        asset.visibility = "public"
+
+
 def may_serve(db, asset):
-    # 包含已撤回/锁定内容的旧直链也需重新检查。无关联的独立公开上传可直接预览。
+    # 每次访问都要求存在有效的公开引用，撤回最后一条引用即失效。
     if asset.visibility != "public":
         return False
-    photo_ref = Photo.media_id == asset.id
-    entry_ref = or_(Entry.cover_media_id == asset.id, Entry.id.in_(
-        select(media_refs.c.entry_id).where(media_refs.c.media_id == asset.id)))
-    if db.scalar(select(Photo.id).where(photo_ref, visible_photo()).limit(1)):
-        return True
-    if db.scalar(select(Entry.id).where(entry_ref, public_entries(), unlocked(now())).limit(1)):
-        return True
-    return not (db.scalar(select(Photo.id).where(photo_ref).limit(1)) or
-                db.scalar(select(Entry.id).where(entry_ref).limit(1)))
+    return db.scalar(select(or_(
+        select(Photo.id).where(Photo.media_id == asset.id, visible_photo()).exists(),
+        select(Entry.id).where(entry_reference(asset.id), public_entries(), unlocked(now())).exists(),
+        select(ShelfItem.id).where(ShelfItem.cover_media_id == asset.id, ShelfItem.visibility == "public").exists(),
+    )))
+
+
+def shelf_view(row):
+    result = out.ShelfItem.model_validate(row)
+    if row.cover and row.cover.visibility == "public":
+        result.cover_url = storage.url(row.cover.thumb_key)
+    return result
 
 
 def local_day(value):
@@ -68,8 +82,11 @@ def entry_summary(entry, at):
     sealed = locked(entry, at)
     cover = entry.cover
     meta = {k: v for k, v in entry.extra_meta.items()
-            if k in ("tech_stack", "status", "language", "badge")
+            if k in ("tech_stack", "status", "language", "badge", "postcard_note", "postcard_location")
             and (isinstance(v, str) or isinstance(v, list) and all(isinstance(i, str) for i in v))}
+    repo = entry.extra_meta.get("repo")
+    if isinstance(repo, str) and repo.startswith(("http://", "https://")):
+        meta["repo"] = repo
     return out.EntrySummary(
         id=entry.id, slug=entry.slug, station_id=entry.station_id, entry_type=entry.entry_type,
         title=entry.title, summary="" if sealed else entry.summary, is_locked=sealed,

@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { lazy, Suspense, useState, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { m } from 'motion/react';
 import { KeyRound, Menu, Moon, Search, Sparkles, Sun, X } from 'lucide-react';
@@ -8,13 +8,17 @@ import { useTheme } from '@/hooks/useTheme';
 import { useAuth } from '@/hooks/useAuth';
 import { IS_MOCK_MODE } from '@/lib/api';
 import { AmbientGradientBg } from './AmbientGradientBg';
-import { CommandPalette } from './CommandPalette';
 import { useCommandPalette } from '@/hooks/useCommandPalette';
 
+// 按需懒加载全局搜索浮层（首次按 Ctrl+K 或点搜索按钮时才拉取 cmdk）
+const CommandPalette = lazy(() =>
+  import('./CommandPalette').then((mod) => ({ default: mod.CommandPalette })),
+);
+
 /**
- * 全站公用外壳（AppShell）
- * - 宽屏采用 max-w-7xl，彻底消除 1920px 显示器两侧大白边
- * - 顶栏直白清晰列出每个板块，手机端折叠成优雅抽屉，绝不重复堆入口
+ * 全站公用外壳（AppShell v2）
+ * - isolate 堆叠上下文让晨光渐变层稳定位于页面底色之上、卡片之下
+ * - 搭配异步 domMax 后，layoutId="top-nav-pill" 呈现真正的物理弹簧胶囊滑移
  */
 export function AppShell({ children }: { children: ReactNode }) {
   const location = useLocation();
@@ -41,7 +45,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <Link
             to="/"
             onClick={() => setMobileMenuOpen(false)}
-            className="flex items-center gap-2.5 group min-h-[42px] shrink-0"
+            className="flex items-center gap-2.5 group min-h-[40px] shrink-0"
             aria-label={`${SITE_CONFIG.title}，返回首页`}
           >
             <span className="w-9 h-9 rounded-xl bg-gradient-to-br from-life via-sky-600 to-explore text-white flex items-center justify-center font-mono text-sm font-bold shadow-sm transition-transform group-hover:scale-105">
@@ -51,13 +55,13 @@ export function AppShell({ children }: { children: ReactNode }) {
               <span className="block text-sm sm:text-base font-bold tracking-tight text-ink">
                 {SITE_CONFIG.title}
               </span>
-              <span className="hidden sm:block text-[10px] font-mono tracking-widest text-muted">
+              <span className="hidden xl:block text-[10px] font-mono tracking-widest text-muted">
                 {SITE_CONFIG.subtitle}
               </span>
             </span>
           </Link>
 
-          {/* 桌面端主导航（清晰直白，一眼看懂每个板块干嘛） */}
+          {/* 桌面端主导航（单行直白，共享弹簧胶囊滑移） */}
           <nav aria-label="主导航" className="hidden lg:flex items-center gap-0.5">
             {visibleNav.map((item) => {
               const active = isNavActive(item.route, item.matchExact);
@@ -66,7 +70,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                   key={item.route}
                   to={item.route}
                   aria-current={active ? 'page' : undefined}
-                  className="relative px-3.5 min-h-[38px] inline-flex items-center rounded-xl text-sm font-medium transition-colors"
+                  className="relative px-2.5 xl:px-3 min-h-[36px] inline-flex items-center rounded-xl text-sm font-medium transition-colors"
                 >
                   {active && (
                     <m.span
@@ -93,7 +97,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             >
               <Search className="w-4 h-4 shrink-0" />
               <span className="hidden md:inline">搜全站</span>
-              <kbd className="hidden md:inline-block font-mono text-[11px] px-1.5 py-0.5 rounded bg-surface-solid border border-line">
+              <kbd className="hidden xl:inline-block font-mono text-[11px] px-1.5 py-0.5 rounded bg-surface-solid border border-line">
                 Ctrl K
               </kbd>
             </button>
@@ -119,7 +123,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               }`}
             >
               <KeyRound className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{authenticated ? '运维书桌' : '管理'}</span>
+              <span className="hidden sm:inline">{authenticated ? '书桌' : '管理'}</span>
             </Link>
 
             {/* 移动端折叠菜单按钮 */}
@@ -139,7 +143,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         {mobileMenuOpen && (
           <nav
             aria-label="移动端导航"
-            className="lg:hidden max-w-7xl mx-auto mt-2 glass-card rounded-2xl p-3 grid grid-cols-4 gap-1.5"
+            className="lg:hidden max-w-7xl mx-auto mt-2 glass-card rounded-2xl p-3 grid grid-cols-3 sm:grid-cols-5 gap-1.5"
           >
             {visibleNav.map((item) => {
               const active = isNavActive(item.route, item.matchExact);
@@ -160,23 +164,26 @@ export function AppShell({ children }: { children: ReactNode }) {
         )}
       </header>
 
-      {/* 页面主体：max-w-7xl 宽阔舒适，左右留白黄金比例 */}
+      {/* 页面主体 */}
       <main className="flex-1 w-full max-w-7xl mx-auto px-3 sm:px-6 py-6 sm:py-8">
         {children}
       </main>
 
-      {/* 极简页脚（不再重复堆放顶栏链接） */}
+      {/* 极简页脚 */}
       <footer className="mt-12 border-t border-line/60 bg-surface/40 backdrop-blur-sm">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-xs text-muted">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <span>{SITE_CONFIG.footer.copyright}</span>
             {IS_MOCK_MODE && (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-life-soft text-life font-mono text-[11px]">
-                <Sparkles className="w-3 h-3" /> 本地演示模式（增删改实时存浏览器）
+                <Sparkles className="w-3 h-3" /> 本地演示模式
               </span>
             )}
           </div>
           <div className="flex flex-wrap items-center gap-4 font-mono">
+            <Link to="/studio" className="hover:text-ink transition-colors">
+              项目档案
+            </Link>
             {SITE_CONFIG.social.map((s) => (
               <a
                 key={s.label}
@@ -198,7 +205,11 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
       </footer>
 
-      <CommandPalette open={open} onOpenChange={setOpen} />
+      {open && (
+        <Suspense fallback={null}>
+          <CommandPalette open={open} onOpenChange={setOpen} />
+        </Suspense>
+      )}
     </div>
   );
 }

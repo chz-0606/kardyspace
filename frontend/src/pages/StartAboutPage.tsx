@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { m } from 'motion/react';
-import { ExternalLink, MapPin, Sparkles } from 'lucide-react';
+import { ExternalLink, MapPin, RefreshCw, Sparkles } from 'lucide-react';
 import { api } from '@/lib/api';
 import { PAGE_TRANSITION } from '@/lib/motion';
 import { formatCnDate } from '@/lib/utils';
@@ -9,16 +9,64 @@ import { PwmLedWidget } from '@/components/widgets/PwmLedWidget';
 import type { PublicProfile } from '@/types/api';
 
 /**
- * 始发站（/start）：立体名片 + /now 近况 + /uses 装备清单 + 单片机 PWM 彩蛋
+ * 关于页（/start）：立体名片 + /now 近况 + /uses 日常装备
  */
 export default function StartAboutPage() {
   const [profile, setProfile] = useState<PublicProfile | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
-  useEffect(() => {
-    api.getProfile().then(setProfile);
+  const load = useCallback(async (signal?: AbortSignal) => {
+    setLoading(true);
+    setError('');
+    try {
+      const data = await api.getProfile(signal);
+      if (!signal?.aborted) setProfile(data);
+    } catch (err) {
+      if (!signal?.aborted) setError(err instanceof Error ? err.message : '加载个人资料失败');
+    } finally {
+      if (!signal?.aborted) setLoading(false);
+    }
   }, []);
 
-  if (!profile) return null;
+  useEffect(() => {
+    const controller = new AbortController();
+    void load(controller.signal);
+    return () => controller.abort();
+  }, [load]);
+
+  if (loading) {
+    return (
+      <div className="space-y-6">
+        <div className="glass-card rounded-2xl p-8 h-48 animate-pulse bg-surface-subtle/60" />
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          {[0, 1, 2].map((k) => (
+            <div key={k} className="glass-card rounded-2xl p-6 h-40 animate-pulse bg-surface-subtle/60" />
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  if (error || !profile) {
+    return (
+      <div className="glass-card rounded-2xl p-10 text-center space-y-3">
+        <p className="text-sm text-explore">{error || '暂时无法获取个人资料'}</p>
+        <button
+          type="button"
+          onClick={() => void load()}
+          className="min-h-[38px] px-4 py-1.5 rounded-xl bg-ink text-canvas text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+        >
+          <RefreshCw className="w-3.5 h-3.5" /> 重新加载
+        </button>
+      </div>
+    );
+  }
+
+  const highlightTags =
+    profile.uses.length > 0
+      ? profile.uses.map((u) => u.category).slice(0, 4)
+      : ['日常记录', '灵感收藏', '顺手工具', '好奇心档案'];
 
   return (
     <m.div {...PAGE_TRANSITION} className="space-y-6">
@@ -38,18 +86,18 @@ export default function StartAboutPage() {
             <div className="space-y-4">
               <div className="flex items-center gap-3.5">
                 <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-life to-explore text-white flex items-center justify-center font-mono text-xl font-bold shadow-md">
-                  K
+                  {profile.name.slice(0, 1).toUpperCase()}
                 </div>
                 <div>
                   <h2 className="text-xl font-bold text-ink">{profile.name}</h2>
                   <p className="text-xs text-muted inline-flex items-center gap-1 mt-0.5">
-                    <MapPin className="w-3.5 h-3.5 text-life" /> {profile.location} · 软件工程大三
+                    <MapPin className="w-3.5 h-3.5 text-life" /> {profile.location}
                   </p>
                 </div>
               </div>
               <p className="text-sm text-muted leading-relaxed">{profile.bio}</p>
               <div className="flex flex-wrap gap-2 text-xs">
-                {['代码与微工具', '相机摄影', 'ROS 2 / Gazebo', '单片机记忆'].map((tag) => (
+                {highlightTags.map((tag) => (
                   <span key={tag} className="px-2.5 py-1 rounded-full bg-surface-subtle border border-line text-ink">
                     {tag}
                   </span>
@@ -108,14 +156,14 @@ export default function StartAboutPage() {
         </div>
       </section>
 
-      {/* 单片机 PWM 小灯彩蛋 */}
+      {/* 小彩蛋互动 */}
       <PwmLedWidget />
 
-      {/* /uses 软硬件与摄影装备清单 */}
+      {/* /uses 日常装备清单 */}
       <section className="space-y-4">
         <div>
           <span className="text-xs font-mono text-explore">/USES · 我的日常装备</span>
-          <h2 className="text-xl font-bold text-ink mt-0.5">写代码、拍照与折腾硬件时常用的东西</h2>
+          <h2 className="text-xl font-bold text-ink mt-0.5">平时创作、记录与生活里常用的工具</h2>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           {profile.uses.map((group) => (

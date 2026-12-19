@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { api } from '@/lib/api';
+import { ApiError } from '@/lib/api/client';
 
 interface AuthContextValue {
   authenticated: boolean;
@@ -7,13 +8,14 @@ interface AuthContextValue {
   loading: boolean;
   login: (username: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
+  logoutAll: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 /**
- * 站主登录态上下文
- * - 登出时立即清空内存态登录标识，避免残留私人搜索与书桌入口
+ * 站主登录态上下文（v2）
+ * - 监听 401 失效事件，退出与会话过期均在 finally 强制清空本地登录态
  */
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [authenticated, setAuthenticated] = useState(false);
@@ -32,6 +34,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setUsername(null);
       })
       .finally(() => setLoading(false));
+
+    const onExpired = () => {
+      setAuthenticated(false);
+      setUsername(null);
+    };
+    window.addEventListener('kardy-auth-expired', onExpired);
+    return () => window.removeEventListener('kardy-auth-expired', onExpired);
   }, []);
 
   const login = async (u: string, p: string) => {
@@ -41,13 +50,37 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const logout = async () => {
-    await api.logout();
-    setAuthenticated(false);
-    setUsername(null);
+    try {
+      await api.logout();
+      setAuthenticated(false);
+      setUsername(null);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        setAuthenticated(false);
+        setUsername(null);
+        return;
+      }
+      throw err;
+    }
+  };
+
+  const logoutAll = async () => {
+    try {
+      await api.logoutAll();
+      setAuthenticated(false);
+      setUsername(null);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        setAuthenticated(false);
+        setUsername(null);
+        return;
+      }
+      throw err;
+    }
   };
 
   return (
-    <AuthContext.Provider value={{ authenticated, username, loading, login, logout }}>
+    <AuthContext.Provider value={{ authenticated, username, loading, login, logout, logoutAll }}>
       {children}
     </AuthContext.Provider>
   );

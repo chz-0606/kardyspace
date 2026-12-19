@@ -19,7 +19,7 @@ async def lifespan(app):
     yield
 
 
-app = FastAPI(title="Kardy API", version="1.0", lifespan=lifespan)
+app = FastAPI(title="Kardy API", version="2.0", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware, allow_origins=settings.cors_origins, allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],

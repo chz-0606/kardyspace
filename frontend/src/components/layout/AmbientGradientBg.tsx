@@ -1,9 +1,47 @@
+import { useEffect, useRef } from 'react';
+
 /**
- * 晨光浅色流光渐变背景层（Mesh Gradient + 细腻点阵纹理 + 缓动光团）
+ * 晨光浅色流光渐变背景层（Mesh Gradient + 细腻点阵纹理 + 缓动光团 + 鼠标呼吸折射光晕）
  * - 即使在 1920px 宽屏上也能感受到通透立体的晨光渐变氛围，绝不死白
- * - 自动遵循 prefers-reduced-motion 停止光团漂移
+ * - 桌面端移动鼠标时在背景底层呈现极轻盈的折射柔光跟随（rAF + CSS 变量，零重渲染）
+ * - 自动遵循 prefers-reduced-motion 与触屏设备跳过鼠标追踪
  */
 export function AmbientGradientBg() {
+  const cursorLayerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const coarse = window.matchMedia?.('(pointer: coarse)').matches;
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (coarse || reduced) return;
+
+    let rafId = 0;
+    const onMove = (e: PointerEvent) => {
+      const { clientX, clientY } = e;
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        const el = cursorLayerRef.current;
+        if (!el) return;
+        el.style.setProperty('--bg-mx', `${clientX}px`);
+        el.style.setProperty('--bg-my', `${clientY}px`);
+        el.style.setProperty('--bg-mo', '1');
+      });
+    };
+    const onLeave = () => {
+      if (cursorLayerRef.current) {
+        cursorLayerRef.current.style.setProperty('--bg-mo', '0');
+      }
+    };
+
+    window.addEventListener('pointermove', onMove, { passive: true });
+    window.addEventListener('pointerleave', onLeave, { passive: true });
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerleave', onLeave);
+    };
+  }, []);
+
   return (
     <div
       aria-hidden="true"
@@ -17,6 +55,16 @@ export function AmbientGradientBg() {
           backgroundImage: 'radial-gradient(var(--dot-grid-color) 1px, transparent 1px)',
           backgroundSize: '24px 24px',
           maskImage: 'radial-gradient(ellipse 90% 80% at 50% 35%, black 55%, transparent 100%)',
+        }}
+      />
+
+      {/* 全局鼠标柔光折射层（隔着磨砂玻璃产生通透流光反馈） */}
+      <div
+        ref={cursorLayerRef}
+        className="absolute inset-0 transition-opacity duration-500 ease-out"
+        style={{
+          opacity: 'var(--bg-mo, 0)',
+          background: 'var(--cursor-ambient)',
         }}
       />
 

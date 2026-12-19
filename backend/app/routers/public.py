@@ -1,17 +1,19 @@
 from collections import Counter, defaultdict
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Annotated, get_args
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import func, or_, select
-from sqlalchemy.orm import Session, defer
+from sqlalchemy.orm import Session, defer, joinedload
 
+from app.core.config import settings
 from app.core.database import LOCAL, get_db, now
-from app.models import CalendarItem, Entry, MediaAsset, Photo, PhotoRoll, Resource, Tag, User
+from app.models import Entry, MediaAsset, Photo, PhotoRoll, Resource, ShelfItem, Tag, User
 from app.schemas import public as out
-from app.services import visibility as vis
+from app.services import drops, visibility as vis
 from app.services.search import search
 from app.services.storage import storage
+from app.services.timeline import calendar_items, calendar_events, on_this_day
 
 router = APIRouter(prefix="/api/public", tags=["公开"])
 media_router = APIRouter()
@@ -22,7 +24,12 @@ Year = Annotated[int | None, Query(ge=2, le=9998)]
 
 
 @router.get("/health", response_model=out.Health)
-def health():
+def health(db: DB):
+    try:
+        db.execute(select(1))
+        settings.media_dir.mkdir(parents=True, exist_ok=True)
+    except Exception as exc:
+        raise HTTPException(503, "依赖服务暂不可用") from exc
     return {"status": "ok", "server_time": now()}
 
 
@@ -57,8 +64,9 @@ def home(db: DB):
             count, latest = db.execute(select(func.count(Resource.id), func.max(Resource.first_published_at))
                                        .where(Resource.visibility == "public")).one()
         elif station == "clock":
-            count, latest = db.execute(select(func.count(CalendarItem.id), func.max(CalendarItem.first_published_at))
-                                       .where(CalendarItem.visibility == "public")).one()
+            items = list(calendar_items(db))
+            count = len(items)
+            latest = max((item.first_published_at for item in items if item.first_published_at), default=None)
         else:
             active = (vis.public_entries(), Entry.station_id == station)
             count, latest = db.execute(select(func.count(Entry.id), func.max(Entry.first_published_at))
@@ -146,14 +154,44 @@ def photos(db: DB, roll_slug: str = "", series: str = "", year: Year = None,
     return paginate(db, stmt.order_by(Photo.shot_at.desc(), Photo.id.desc()), page, page_size, vis.photo_view)
 
 
+@router.get("/photos/{id}", response_model=out.Photo, response_model_exclude_unset=True)
+def photo_detail(id: int, db: DB):
+    photo = db.scalar(vis.photos().where(Photo.id == id))
+    if not photo:
+        raise HTTPException(404, "照片不存在")
+    return vis.photo_view(photo)
+
+
+@router.get("/shelf", response_model=list[out.ShelfItem])
+def shelf(db: DB, category: str = "", status: str = ""):
+    stmt = select(ShelfItem).options(joinedload(ShelfItem.cover)).where(ShelfItem.visibility == "public")
+    if category:
+        stmt = stmt.where(ShelfItem.category == category)
+    if status:
+        stmt = stmt.where(ShelfItem.status == status)
+    return [vis.shelf_view(row) for row in db.scalars(stmt.order_by(ShelfItem.occurred_at.desc(), ShelfItem.id.desc()))]
+
+
 @router.get("/resources", response_model=list[out.Resource])
-def resources(db: DB, category: str = "", status: str = ""):
+def resources(db: DB, category: str = "", status: str = "", pinned: bool | None = None):
     stmt = select(Resource).where(Resource.visibility == "public")
     if category:
         stmt = stmt.where(Resource.category == category)
     if status:
         stmt = stmt.where(Resource.status == status)
-    return db.scalars(stmt.order_by(Resource.id.desc())).all()
+    if pinned is not None:
+        stmt = stmt.where(Resource.is_pinned == pinned)
+    return db.scalars(stmt.order_by(Resource.is_pinned.desc(), Resource.id.desc())).all()
+
+
+@router.get("/drops/pickup/{code}", response_model=out.Pickup)
+def pickup(code: str, request: Request, db: DB):
+    return drops.pickup(db, request, code)
+
+
+@router.get("/drops/pickup/{code}/file")
+def pickup_file(code: str, request: Request, db: DB):
+    return drops.pickup(db, request, code, file=True)
 
 
 @router.get("/search", response_model=out.Search)
@@ -161,37 +199,37 @@ def public_search(db: DB, q: Annotated[str, Query(min_length=1, max_length=200)]
     return search(db, q)
 
 
-def public_calendar():
-    # 禁止从私人标题、来源或沉淀草稿补全空的投影字段。
-    return select(CalendarItem.plan_date, CalendarItem.public_title, CalendarItem.public_summary).where(
-        CalendarItem.visibility == "public").order_by(CalendarItem.plan_date, CalendarItem.id)
-
-
 @router.get("/calendar", response_model=list[out.CalendarProjection])
 def calendar(db: DB):
-    return [out.CalendarProjection(public_title=t, public_summary=s) for _, t, s in db.execute(public_calendar())]
+    return [out.CalendarProjection(public_title=item.public_title, public_summary=item.public_summary)
+            for item in calendar_items(db)]
 
 
 @router.get("/timeline", response_model=out.Timeline)
-def timeline(db: DB, year: Year = None, month: Annotated[int | None, Query(ge=1, le=12)] = None):
+def timeline(db: DB, year: Year = None, month: Annotated[int | None, Query(ge=1, le=12)] = None,
+             on_day: date | None = None):
     at = now()
     today = vis.local_day(at)
     start, end = year_bounds(year or today.year)
     target = month or today.month
     counts, days, film = Counter(), defaultdict(list), []
 
-    def add(day, kind, title, summary, route):
-        counts[day] += 1
-        if day.month == target:
-            days[day.isoformat()].append(out.Event(kind=kind, title=title, summary=summary, route=route))
+    entry_days = {}
 
-    stmt = (select(Entry).where(vis.public_entries(), Entry.occurred_at >= start, Entry.occurred_at < end)
+    def add(day, kind, title, summary, route, count=True, **style):
+        if count:
+            counts[day] += 1
+        if day.month == target:
+            days[day.isoformat()].append(out.Event(kind=kind, title=title, summary=summary, route=route, **style))
+
+    stmt = (select(Entry).where(vis.public_entries(), vis.unlocked(at), Entry.occurred_at >= start, Entry.occurred_at < end)
             .options(defer(Entry.content_md), defer(Entry.draft_content_md)).order_by(Entry.occurred_at, Entry.id))
     for entry in db.scalars(stmt):
         day, route = vis.local_day(entry.occurred_at), vis.entry_route(entry)
-        sealed = vis.locked(entry, at)
-        add(day, "entry", entry.title, "" if sealed else entry.summary, route)
-        if entry.featured_in_film and not sealed:
+        entry_days[entry.id] = day
+        badge = entry.extra_meta.get("badge")
+        add(day, "entry", entry.title, entry.summary, route, badge=badge if isinstance(badge, str) else "")
+        if entry.featured_in_film:
             cover = entry.cover
             film.append(out.Frame(id=f"entry-{entry.id}", kind="entry", date=day, station_id=entry.station_id,
                                   title=entry.title, caption=entry.summary, route=route,
@@ -205,10 +243,9 @@ def timeline(db: DB, year: Year = None, month: Annotated[int | None, Query(ge=1,
             film.append(out.Frame(id=f"photo-{photo.id}", kind="photo", date=day, station_id="darkroom",
                                   title=title, caption=photo.back_note, route=route,
                                   image_url=storage.url(photo.media.display_key)))
-    for day, title, summary in db.execute(public_calendar().where(
-            CalendarItem.plan_date >= start.date(), CalendarItem.plan_date < end.date())):
-        add(day, "milestone", title, summary, "/timeline")
+    upcoming = calendar_events(db, start.year, today, entry_days, add)
     return out.Timeline(heatmap=[out.Heat(date=d, count=counts[d]) for d in sorted(counts)],
+                        upcoming=upcoming, on_this_day=on_this_day(db, on_day or today, at),
                         month_days=days, filmstrip=sorted(film, key=lambda item: item.date))
 
 

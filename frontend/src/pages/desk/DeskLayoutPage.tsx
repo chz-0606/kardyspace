@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, Navigate, useParams } from 'react-router-dom';
 import { m } from 'motion/react';
 import {
@@ -6,15 +6,18 @@ import {
   Calendar,
   Camera,
   FileEdit,
+  Film,
   LogOut,
+  Send,
   UserCog,
 } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import { api, IS_MOCK_MODE } from '@/lib/api';
+import { getTodayParts } from '@/lib/date';
 import { PAGE_TRANSITION } from '@/lib/motion';
+import { InteractiveCalendar } from '@/components/calendar/InteractiveCalendar';
 import { DeskEntriesTab } from './DeskEntriesTab';
 import { DeskPhotosTab } from './DeskPhotosTab';
-import { DeskCalendarTab } from './DeskCalendarTab';
 import { DeskResourcesTab } from './DeskResourcesTab';
 import { DeskProfileTab } from './DeskProfileTab';
 import type {
@@ -23,47 +26,78 @@ import type {
   OwnerPhoto,
   OwnerPhotoRoll,
   OwnerResource,
+  OwnerShelfItem,
   PublicProfile,
+  PublicTimelineResponse,
 } from '@/types/api';
 
 const TABS = [
   { key: 'write', label: '内容与储物间', icon: FileEdit },
+  { key: 'calendar', label: '互动日历', icon: Calendar },
   { key: 'photos', label: '摄影与胶卷', icon: Camera },
-  { key: 'calendar', label: '日历与计划', icon: Calendar },
-  { key: 'resources', label: '共享资源', icon: Bookmark },
-  { key: 'profile', label: '名片与 /now', icon: UserCog },
+  { key: 'resources', label: '公私书签', icon: Bookmark },
+  { key: 'profile', label: '名片与安全', icon: UserCog },
 ] as const;
 
 /**
- * 🔑 我的书桌（/desk/:section）——全量个人运维后台
- * 支持站主登录后对全站所有内容进行可视化增、删、改、公私切换与定时解锁管理。
+ * 🔑 我的书桌（/desk/:section）v2 —— 全量个人运维中心
+ * - 互动日历直接复用 <InteractiveCalendar defaultMode="owner" />，告别两套割裂界面
+ * - 顶部快捷直达多元私藏架（/shelf）与跨设备云中转站（/drop）的页内管理
+ * - 不再静默吞掉接口报错，数据刷新失败会明确提示并可重试
  */
 export default function DeskLayoutPage() {
   const { section = 'write' } = useParams();
   const { authenticated, loading, username, logout } = useAuth();
+  const today = useMemo(() => getTodayParts(), []);
 
   const [entries, setEntries] = useState<OwnerEntry[]>([]);
   const [rolls, setRolls] = useState<OwnerPhotoRoll[]>([]);
   const [photos, setPhotos] = useState<OwnerPhoto[]>([]);
   const [calendar, setCalendar] = useState<OwnerCalendarItem[]>([]);
   const [resources, setResources] = useState<OwnerResource[]>([]);
+  const [shelf, setShelf] = useState<OwnerShelfItem[]>([]);
   const [profile, setProfile] = useState<PublicProfile | null>(null);
+
+  // 书桌内共享互动日历状态
+  const [calYear, setCalYear] = useState(today.year);
+  const [calMonth, setCalMonth] = useState(today.month);
+  const [calSelected, setCalSelected] = useState(today.iso);
+  const [calTimeline, setCalTimeline] = useState<PublicTimelineResponse | null>(null);
 
   const [statusMsg, setStatusMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
 
   const refreshAll = useCallback(() => {
-    api.getOwnerEntries().then(setEntries).catch(() => {});
-    api.getOwnerPhotoRolls().then(setRolls).catch(() => {});
-    api.getOwnerPhotos().then(setPhotos).catch(() => {});
-    api.getOwnerCalendar().then(setCalendar).catch(() => {});
-    api.getOwnerResources().then(setResources).catch(() => {});
-    api.getProfile().then(setProfile).catch(() => {});
+    Promise.allSettled([
+      api.getOwnerEntries().then(setEntries),
+      api.getOwnerPhotoRolls().then(setRolls),
+      api.getOwnerPhotos().then(setPhotos),
+      api.getOwnerCalendar().then(setCalendar),
+      api.getOwnerResources().then(setResources),
+      api.getOwnerShelf().then(setShelf),
+      api.getProfile().then(setProfile),
+    ]).then((results) => {
+      const failed = results.find((r) => r.status === 'rejected') as PromiseRejectedResult | undefined;
+      if (failed) {
+        setErrorMsg(failed.reason instanceof Error ? failed.reason.message : '部分后台数据加载失败，请稍后刷新');
+      }
+    });
   }, []);
+
+  const refreshCalTimeline = useCallback(() => {
+    api
+      .getTimeline(calYear, calMonth, calSelected)
+      .then(setCalTimeline)
+      .catch(() => {});
+  }, [calYear, calMonth, calSelected]);
 
   useEffect(() => {
     if (authenticated) refreshAll();
   }, [authenticated, refreshAll]);
+
+  useEffect(() => {
+    if (authenticated && section === 'calendar') refreshCalTimeline();
+  }, [authenticated, section, refreshCalTimeline]);
 
   const handleSuccess = (msg: string) => {
     setErrorMsg('');
@@ -83,7 +117,6 @@ export default function DeskLayoutPage() {
     return <Navigate to="/login" replace />;
   }
 
-  // 兼容旧路径 /desk/vault：直接进入内容管理并预筛「私人储物间」
   const activeTab = section === 'vault' ? 'write' : section;
 
   return (
@@ -93,10 +126,10 @@ export default function DeskLayoutPage() {
           <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
             <span className="text-explore font-semibold">OWNER OPS · 仅 {username} 可见</span>
             <span className="px-2 py-0.5 rounded-full bg-life-soft text-life text-[10px]">
-              {IS_MOCK_MODE ? '本地持久化演示库（改动实时生效）' : '已直连 FastAPI 后端'}
+              {IS_MOCK_MODE ? '本地持久化演示库' : '已直连 FastAPI 后端'}
             </span>
           </div>
-          <h1 className="text-xl font-bold text-ink mt-1">我的书桌 · 全站内容运维中心</h1>
+          <h1 className="text-xl font-bold text-ink mt-1">我的书桌 · 全站运维中心</h1>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
@@ -113,9 +146,25 @@ export default function DeskLayoutPage() {
               <Icon className="w-3.5 h-3.5" /> {label}
             </Link>
           ))}
+          <Link
+            to="/shelf"
+            className="min-h-[36px] px-3 py-1.5 rounded-xl border border-line bg-surface-solid/80 text-xs text-muted hover:text-ink inline-flex items-center gap-1.5"
+          >
+            <Film className="w-3.5 h-3.5 text-explore" /> 私藏架({shelf.length})
+          </Link>
+          <Link
+            to="/drop"
+            className="min-h-[36px] px-3 py-1.5 rounded-xl border border-line bg-surface-solid/80 text-xs text-muted hover:text-ink inline-flex items-center gap-1.5"
+          >
+            <Send className="w-3.5 h-3.5 text-life" /> 云中转
+          </Link>
           <button
             type="button"
-            onClick={() => logout()}
+            onClick={() => {
+              logout().catch((err) =>
+                handleError(err instanceof Error ? `退出失败：${err.message}` : '退出登录失败，请检查网络后重试'),
+              );
+            }}
             className="min-h-[36px] px-3 py-1.5 rounded-xl border border-line text-xs text-muted hover:text-explore inline-flex items-center gap-1 cursor-pointer"
           >
             <LogOut className="w-3.5 h-3.5" /> 退出
@@ -124,13 +173,14 @@ export default function DeskLayoutPage() {
       </header>
 
       {/* 全站统计概览条 */}
-      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-xs">
+      <div className="grid grid-cols-2 sm:grid-cols-6 gap-2.5 text-xs">
         {[
-          { label: '文章 / 笔记 / 储物间', count: entries.length, to: '/desk/write' },
-          { label: '胶卷 / 照片', count: `${rolls.length} 卷 · ${photos.length} 张`, to: '/desk/photos' },
-          { label: '学习计划节点', count: `${calendar.filter((c) => !c.is_done).length} 待办 / ${calendar.length}`, to: '/desk/calendar' },
-          { label: '共享资源条目', count: resources.length, to: '/desk/resources' },
-          { label: '/now 近期焦点', count: `${profile?.now.focus.length ?? 0} 条`, to: '/desk/profile' },
+          { label: '文章 / 储物间', count: entries.length, to: '/desk/write' },
+          { label: '胶卷 / 照片', count: `${rolls.length}卷 · ${photos.length}张`, to: '/desk/photos' },
+          { label: '日历安排', count: `${calendar.filter((c) => !c.is_done).length} 待办 / ${calendar.length}`, to: '/desk/calendar' },
+          { label: '公私书签', count: resources.length, to: '/desk/resources' },
+          { label: '兴趣私藏', count: shelf.length, to: '/shelf' },
+          { label: '/now 焦点', count: `${profile?.now.focus.length ?? 0} 条`, to: '/desk/profile' },
         ].map((stat) => (
           <Link
             key={stat.label}
@@ -170,12 +220,28 @@ export default function DeskLayoutPage() {
         />
       )}
 
-      {activeTab === 'photos' && (
-        <DeskPhotosTab rolls={rolls} photos={photos} onChanged={handleSuccess} onError={handleError} />
+      {activeTab === 'calendar' && (
+        <InteractiveCalendar
+          year={calYear}
+          month={calMonth}
+          selectedDate={calSelected}
+          timeline={calTimeline}
+          defaultMode="owner"
+          onChangeMonth={(y, mVal, nextSel) => {
+            setCalYear(y);
+            setCalMonth(mVal);
+            if (nextSel) setCalSelected(nextSel);
+          }}
+          onSelectDate={setCalSelected}
+          onDataMutated={() => {
+            refreshAll();
+            refreshCalTimeline();
+          }}
+        />
       )}
 
-      {activeTab === 'calendar' && (
-        <DeskCalendarTab calendar={calendar} onChanged={handleSuccess} onError={handleError} />
+      {activeTab === 'photos' && (
+        <DeskPhotosTab rolls={rolls} photos={photos} onChanged={handleSuccess} onError={handleError} />
       )}
 
       {activeTab === 'resources' && (

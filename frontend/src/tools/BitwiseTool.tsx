@@ -2,22 +2,65 @@ import { useState } from 'react';
 
 type BitWidth = 8 | 16 | 32;
 
+function getMask(width: BitWidth): number {
+  return width === 32 ? 0xffffffff : (1 << width) - 1;
+}
+
+function clampUnsigned(val: number, width: BitWidth): number {
+  return ((val >>> 0) & getMask(width)) >>> 0;
+}
+
+function countOnes(unsigned: number): number {
+  let x = unsigned >>> 0;
+  let count = 0;
+  while (x !== 0) {
+    count += x & 1;
+    x >>>= 1;
+  }
+  return count;
+}
+
 /**
- * 进制与位运算可视化器（单片机寄存器调试神器）
- * - 明确标示位宽（8/16/32 位）、无符号值与二进制补码有符号值
- * - 点击任意位格子直接翻转 0/1，实时更新十进制与十六进制
+ * 进制与位运算可视化器
+ * - 完整兼容 8 / 16 / 32 位无符号 uint 与二进制补码 int（已修复 32 位最高位溢出）
+ * - 支持直接键入十六进制 / 十进制数值，或点击任意位格子即时翻转 0/1
  */
 export default function BitwiseTool() {
   const [width, setWidth] = useState<BitWidth>(8);
   const [value, setValue] = useState<number>(0b0101_1010);
+  const [rawInput, setRawInput] = useState<string>('');
+  const [inputErr, setInputErr] = useState<string>('');
 
-  const mask = width === 32 ? 0xffffffff : (1 << width) - 1;
-  const unsigned = (value >>> 0) & mask;
+  const unsigned = clampUnsigned(value, width);
   const signBit = width === 32 ? 0x80000000 : 1 << (width - 1);
-  const signed = (unsigned & signBit) !== 0 ? unsigned - (width === 32 ? 0x100000000 : 1 << width) : unsigned;
+  const signed =
+    (unsigned & signBit) !== 0
+      ? unsigned - (width === 32 ? 0x100000000 : 1 << width)
+      : unsigned;
 
   const toggleBit = (bitIndex: number) => {
-    setValue(((unsigned ^ (1 << bitIndex)) >>> 0) & mask);
+    const bitMask = (1 << bitIndex) >>> 0;
+    setValue(clampUnsigned(unsigned ^ bitMask, width));
+  };
+
+  const applyRawInput = () => {
+    const text = rawInput.trim().replace(/_/g, '');
+    if (!text) return;
+    if (!/^(-?0x[0-9a-f]+|-?0b[01]+|-?\d+)$/i.test(text)) {
+      setInputErr('请输入 0x 十六进制、0b 二进制或十进制整数');
+      return;
+    }
+    try {
+      const negative = text.startsWith('-');
+      const absText = negative ? text.slice(1) : text;
+      const big = negative ? -BigInt(absText) : BigInt(absText);
+      const maskBig = BigInt(getMask(width));
+      const lowBits = Number(big & maskBig);
+      setInputErr('');
+      setValue(clampUnsigned(lowBits, width));
+    } catch {
+      setInputErr('数值格式无效');
+    }
   };
 
   const bits = Array.from({ length: width }, (_, idx) => width - 1 - idx);
@@ -32,7 +75,7 @@ export default function BitwiseTool() {
               type="button"
               onClick={() => {
                 setWidth(w);
-                setValue((v) => (v >>> 0) & (w === 32 ? 0xffffffff : (1 << w) - 1));
+                setValue((v) => clampUnsigned(v, w));
               }}
               className={`px-3 py-1.5 rounded-lg font-mono font-semibold cursor-pointer ${
                 width === w ? 'bg-surface-solid text-ink shadow-xs' : 'text-muted'
@@ -46,21 +89,21 @@ export default function BitwiseTool() {
         <div className="flex flex-wrap gap-2 text-xs">
           <button
             type="button"
-            onClick={() => setValue(((unsigned << 1) >>> 0) & mask)}
+            onClick={() => setValue(clampUnsigned(unsigned << 1, width))}
             className="px-3 py-1.5 rounded-lg border border-line bg-surface-solid font-mono cursor-pointer"
           >
             &lt;&lt; 1
           </button>
           <button
             type="button"
-            onClick={() => setValue((unsigned >>> 1) & mask)}
+            onClick={() => setValue(clampUnsigned(unsigned >>> 1, width))}
             className="px-3 py-1.5 rounded-lg border border-line bg-surface-solid font-mono cursor-pointer"
           >
             &gt;&gt; 1
           </button>
           <button
             type="button"
-            onClick={() => setValue((~unsigned >>> 0) & mask)}
+            onClick={() => setValue(clampUnsigned(~unsigned, width))}
             className="px-3 py-1.5 rounded-lg border border-line bg-surface-solid font-mono cursor-pointer"
           >
             ~ 按位取反
@@ -74,6 +117,29 @@ export default function BitwiseTool() {
           </button>
         </div>
       </div>
+
+      {/* 快速输入十进制 / 十六进制 / 二进制 */}
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          applyRawInput();
+        }}
+        className="flex flex-wrap items-center gap-2 text-xs"
+      >
+        <input
+          value={rawInput}
+          onChange={(e) => setRawInput(e.target.value)}
+          placeholder="快速填入数值，例如 0x80000000、0xFFFFFFFF、-1 或 0b1010"
+          className="flex-1 min-w-[220px] rounded-xl border border-line bg-surface-solid px-3.5 py-2 font-mono text-ink outline-none focus:border-life"
+        />
+        <button
+          type="submit"
+          className="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-ink text-canvas font-semibold cursor-pointer"
+        >
+          载入位图
+        </button>
+        {inputErr && <span className="text-explore w-full">{inputErr}</span>}
+      </form>
 
       {/* 结果汇总 */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 font-mono tabular-nums text-xs">
@@ -94,7 +160,7 @@ export default function BitwiseTool() {
         <div className="rounded-xl border border-line bg-surface-solid p-3">
           <div className="text-muted mb-1">置 1 位计数</div>
           <div className="text-sm font-bold text-ink">
-            {unsigned.toString(2).split('').filter((c) => c === '1').length} / {width}
+            {countOnes(unsigned)} / {width}
           </div>
         </div>
       </div>
