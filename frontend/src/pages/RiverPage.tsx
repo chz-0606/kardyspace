@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { m } from 'motion/react';
-import { ArrowLeft, Lock, MailOpen, RefreshCw, Waves } from 'lucide-react';
+import { ArrowLeft, Lock, MailOpen, Plus, RefreshCw, Waves } from 'lucide-react';
 import { api } from '@/lib/api';
+import { useAuth } from '@/hooks/useAuth';
 import { diffCalendarDays, getTodayIso, toLocalDateIso } from '@/lib/date';
 import { PAGE_TRANSITION } from '@/lib/motion';
 import { formatCnDate } from '@/lib/utils';
@@ -18,6 +19,7 @@ const PAGE_SIZE = 12;
  */
 export default function RiverPage() {
   const { slug } = useParams();
+  const { authenticated } = useAuth();
   const [entries, setEntries] = useState<PublicEntrySummary[]>([]);
   const [total, setTotal] = useState(0);
   const [detail, setDetail] = useState<PublicEntryDetail | null>(null);
@@ -147,16 +149,35 @@ export default function RiverPage() {
 
   return (
     <m.div {...PAGE_TRANSITION} className="space-y-6">
-      <header>
-        <span className="text-xs font-mono text-life inline-flex items-center gap-1.5">
-          <Waves className="w-3.5 h-3.5" /> JOURNAL · 日常随笔与信封
-        </span>
-        <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-ink mt-1">
-          日常随笔、明信片与时光信封
-        </h1>
-        <p className="text-sm text-muted mt-1">
-          不急着赶路的时候记下的零星片刻，以及寄给未来某天的信。
-        </p>
+      <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+        <div>
+          <span className="text-xs font-mono text-life inline-flex items-center gap-1.5">
+            <Waves className="w-3.5 h-3.5" /> JOURNAL · 日常随笔与信封
+          </span>
+          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-ink mt-1">
+            日常随笔、明信片与时光信封
+          </h1>
+          <p className="text-sm text-muted mt-1">
+            不急着赶路的时候记下的零星片刻，以及寄给未来某天的信。
+          </p>
+        </div>
+
+        {authenticated && (
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <Link
+              to="/desk/write?new=essay"
+              className="min-h-[36px] px-3 py-1.5 rounded-xl bg-life-soft border border-life/30 text-life text-xs font-semibold inline-flex items-center gap-1 hover:opacity-90"
+            >
+              <Plus className="w-3.5 h-3.5" /> 写随笔
+            </Link>
+            <Link
+              to="/desk/write?new=letter"
+              className="min-h-[36px] px-3 py-1.5 rounded-xl bg-explore-soft border border-explore/30 text-explore text-xs font-semibold inline-flex items-center gap-1 hover:opacity-90"
+            >
+              <Plus className="w-3.5 h-3.5" /> 封存信封
+            </Link>
+          </div>
+        )}
       </header>
 
       {error ? (
@@ -177,8 +198,24 @@ export default function RiverPage() {
           ))}
         </div>
       ) : entries.length === 0 ? (
-        <div className="glass-card rounded-2xl p-10 text-center text-sm text-muted">
-          还没有公开发布的日常随笔，去站长台写下第一篇吧。
+        <div className="glass-card rounded-2xl p-10 text-center space-y-3">
+          <p className="text-sm text-muted">还没有公开发布的日常随笔或时光信封。</p>
+          {authenticated && (
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <Link
+                to="/desk/write?new=essay"
+                className="min-h-[36px] px-4 py-1.5 rounded-xl bg-life-soft text-life text-xs font-semibold inline-flex items-center gap-1"
+              >
+                <Plus className="w-3.5 h-3.5" /> 写第一篇随笔
+              </Link>
+              <Link
+                to="/desk/write?new=letter"
+                className="min-h-[36px] px-4 py-1.5 rounded-xl bg-explore-soft text-explore text-xs font-semibold inline-flex items-center gap-1"
+              >
+                <Plus className="w-3.5 h-3.5" /> 封存时光信封
+              </Link>
+            </div>
+          )}
         </div>
       ) : (
         <>

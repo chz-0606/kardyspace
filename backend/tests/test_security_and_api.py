@@ -1,4 +1,5 @@
 """每个测试用独立的 SQLite 文件与媒体目录，绝不清空开发库。"""
+import json
 import os
 import sqlite3
 import subprocess
@@ -24,6 +25,7 @@ PASSWORD = "A-test-only-password"
 PUBLIC = "/api/public"
 OWNER = "/api/owner"
 AUTH = "/api/auth"
+DEFAULT_COVER = {"enabled": True, "show_ring": False, "show_constellations": True}
 
 
 @pytest.fixture(scope="session")
@@ -145,6 +147,34 @@ def test_profile_and_home_whitelist(owner):
     home = owner.get(PUBLIC + "/home").json()
     assert len(home["stations"]) == 7 and home["now"]["headline"] == "Hello"
     assert owner.get(PUBLIC + "/health").json()["status"] == "ok"
+
+
+def test_legacy_profile_cover_defaults(client):
+    response = client.get(PUBLIC + "/profile")
+    assert response.status_code == 200
+    assert response.json()["cover"] == DEFAULT_COVER
+
+
+def test_profile_cover_persistence_and_export(owner):
+    cover = {"enabled": False, "show_ring": True, "show_constellations": False}
+    response = owner.put(OWNER + "/profile", json={"cover": cover})
+    assert response.status_code == 200
+    assert response.json()["cover"] == cover
+    assert owner.get(PUBLIC + "/profile").json()["cover"] == cover
+
+    response = owner.put(OWNER + "/profile", json={"tagline": "Hello"})
+    assert response.status_code == 200
+    profile = owner.get(PUBLIC + "/profile").json()
+    assert profile["tagline"] == "Hello"
+    assert profile["cover"] == cover
+    assert owner.get(OWNER + "/export").json()["profile"]["cover"] == cover
+
+
+@pytest.mark.parametrize("cover", [
+    {"hack": 1}, {"enabled": 1}, {"show_ring": "false"}, {"show_constellations": None}, [],
+])
+def test_profile_rejects_invalid_cover(owner, cover):
+    assert owner.put(OWNER + "/profile", json={"cover": cover}).status_code == 422
 
 
 def test_locked_letter_and_unlocked_paths(owner):
@@ -613,6 +643,8 @@ def test_seed_owner_only(tmp_path):
     subprocess.run(command, env={**env, "OWNER_PASSWORD": "changed-test-password"}, check=True)
     with sqlite3.connect(path) as conn:
         assert security.hasher.verify(conn.execute("SELECT password_hash FROM users").fetchone()[0], PASSWORD)
+        profile = json.loads(conn.execute("SELECT profile_json FROM users").fetchone()[0])
+        assert profile["cover"] == DEFAULT_COVER
         for table in ("entries", "shelf_items", "resources", "calendar_items", "media_assets"):
             assert conn.execute(f"SELECT count(*) FROM {table}").fetchone() == (0,)
     conn.close()

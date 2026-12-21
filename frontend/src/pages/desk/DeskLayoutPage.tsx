@@ -36,7 +36,7 @@ const TABS = [
   { key: 'calendar', label: '互动日历', icon: Calendar },
   { key: 'photos', label: '摄影与胶卷', icon: Camera },
   { key: 'resources', label: '公私书签', icon: Bookmark },
-  { key: 'profile', label: '名片与安全', icon: UserCog },
+  { key: 'profile', label: '封面与名片', icon: UserCog },
 ] as const;
 
 /**

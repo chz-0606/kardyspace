@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { api } from '@/lib/api';
 import { ApiError } from '@/lib/api/client';
+import { clearArtworkMetricsCache } from '@/lib/shelfLayout';
 
 interface AuthContextValue {
   authenticated: boolean;
@@ -36,6 +37,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .finally(() => setLoading(false));
 
     const onExpired = () => {
+      clearArtworkMetricsCache();
       setAuthenticated(false);
       setUsername(null);
     };
@@ -52,10 +54,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const logout = async () => {
     try {
       await api.logout();
+      clearArtworkMetricsCache();
       setAuthenticated(false);
       setUsername(null);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
+        clearArtworkMetricsCache();
         setAuthenticated(false);
         setUsername(null);
         return;
@@ -67,10 +71,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const logoutAll = async () => {
     try {
       await api.logoutAll();
+      clearArtworkMetricsCache();
       setAuthenticated(false);
       setUsername(null);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
+        clearArtworkMetricsCache();
         setAuthenticated(false);
         setUsername(null);
         return;

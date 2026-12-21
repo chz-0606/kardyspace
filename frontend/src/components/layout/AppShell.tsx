@@ -5,6 +5,7 @@ import { KeyRound, Menu, Moon, Search, Sparkles, Sun, X } from 'lucide-react';
 import { SITE_CONFIG, TOP_NAV_ITEMS } from '@/config/site';
 import { SPRING_SNAPPY } from '@/lib/motion';
 import { useTheme } from '@/hooks/useTheme';
+import { useCover } from '@/hooks/useCover';
 import { useAuth } from '@/hooks/useAuth';
 import { IS_MOCK_MODE } from '@/lib/api';
 import { AmbientGradientBg } from './AmbientGradientBg';
@@ -22,9 +23,10 @@ const CommandPalette = lazy(() =>
  */
 export function AppShell({ children }: { children: ReactNode }) {
   const location = useLocation();
-  const { theme, toggleTheme } = useTheme();
+  const { theme, source, toggleTheme } = useTheme();
+  const { phase: coverPhase, isCoverActive } = useCover();
   const { authenticated } = useAuth();
-  const { open, setOpen } = useCommandPalette();
+  const { open, setOpen } = useCommandPalette(isCoverActive);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const visibleNav = TOP_NAV_ITEMS.filter((i) => i.enabled);
@@ -34,8 +36,19 @@ export function AppShell({ children }: { children: ReactNode }) {
     return location.pathname.startsWith(route);
   };
 
+  const shellRevealClass =
+    coverPhase === 'returning' || coverPhase === 'cover'
+      ? 'blur-[3px] transition-[filter] duration-400 ease-out'
+      : coverPhase === 'entering'
+        ? 'blur-0 transition-[filter] duration-500 ease-out'
+        : '';
+
   return (
-    <div className="relative isolate min-h-screen flex flex-col">
+    <div
+      aria-hidden={isCoverActive || undefined}
+      inert={isCoverActive || undefined}
+      className={`relative isolate min-h-screen flex flex-col ${shellRevealClass}`}
+    >
       <AmbientGradientBg />
 
       {/* 顶部悬浮磨砂玻璃导航栏 */}
@@ -106,7 +119,11 @@ export function AppShell({ children }: { children: ReactNode }) {
               type="button"
               onClick={toggleTheme}
               aria-label={theme === 'light' ? '切换到深色暗房模式' : '切换到晨光浅色模式'}
-              title={theme === 'light' ? '切换深色暗房' : '切换晨光浅色'}
+              title={
+                theme === 'light'
+                  ? `当前晨光浅色（${source === 'manual' ? '已手动切换' : '跟随系统'}），点击切至深色暗房`
+                  : `当前深色暗房（${source === 'auto-night' ? '18:00 后自动夜间' : source === 'auto-system' ? '跟随系统' : '已手动切换'}），点击切至晨光浅色`
+              }
               className="min-h-[38px] min-w-[38px] rounded-xl border border-line bg-surface-subtle hover:bg-surface-solid text-muted hover:text-ink inline-flex items-center justify-center transition-colors cursor-pointer"
             >
               {theme === 'light' ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}

@@ -142,6 +142,11 @@ export const MOCK_PROFILE: PublicProfile = {
       ],
     },
   ],
+  cover: {
+    enabled: true,
+    show_ring: false,
+    show_constellations: true,
+  },
 };
 
 export const MOCK_ENTRIES: PublicEntryDetail[] = [

@@ -2,6 +2,7 @@ import { lazy, Suspense } from 'react';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import { domMax, LazyMotion } from 'motion/react';
 import { AuthProvider } from '@/hooks/useAuth';
+import { CoverProvider } from '@/hooks/useCover';
 import { ToastProvider } from '@/components/common/ToastProvider';
 import { AppShell } from '@/components/layout/AppShell';
 
@@ -28,7 +29,8 @@ export function App() {
       <AuthProvider>
         <ToastProvider>
           <BrowserRouter>
-            <AppShell>
+            <CoverProvider>
+              <AppShell>
               <Suspense
                 fallback={
                   <div className="py-24 text-center text-xs font-mono text-muted">
@@ -58,7 +60,8 @@ export function App() {
                   <Route path="*" element={<NotFoundPage />} />
                 </Routes>
               </Suspense>
-            </AppShell>
+              </AppShell>
+            </CoverProvider>
           </BrowserRouter>
         </ToastProvider>
       </AuthProvider>

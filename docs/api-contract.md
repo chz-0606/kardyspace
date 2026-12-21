@@ -51,7 +51,7 @@
 
 ### 2. 公开接口 (`/api/public/*`)
 - `GET /api/public/home` → 首页聚合摘要
-- `GET /api/public/profile` → `Profile`（其中 `uses[].items[]` 支持 `{ name, detail, note? }`）
+- `GET /api/public/profile` → `Profile`（其中 `uses[].items[]` 支持 `{ name, detail, note? }`，`cover` 返回 `{ enabled, show_ring, show_constellations }` 默认 `{ true, false, true }`）
 - `GET /api/public/entries?station=&entry_type=&tag=&maturity=&page=1&page_size=20` → `Page<PublicEntrySummary>`
   - `extra_meta` 白名单允许：`tech_stack`, `status`, `language`, `badge`, `repo`（`http(s)://`）, `postcard_note`, `postcard_location`
 - `GET /api/public/entries/{slug}` → `PublicEntryDetail`
@@ -83,7 +83,7 @@
 - `GET /api/public/search?q=` → 公开搜索（`entries`, `rolls`, `resources`, `shelf`）
 
 ### 3. 站主私有接口 (`/api/owner/*`，全量鉴权 + 写操作 CSRF)
-- `PUT /api/owner/profile` → 更新名片、外链、`/now`、`/uses`（保留 `note`）
+- `PUT /api/owner/profile` → 更新名片、外链、`/now`、`/uses`（保留 `note`）与开屏封面配置 `cover`（严格布尔白名单）
 - `GET/POST/PATCH/DELETE /api/owner/entries` → 完整内容与储物间 CRUD（`PATCH` 校验 `expected_version`，支持单独写入 `draft_content_md` 暂存而不下线线上版本）
 - `POST /api/owner/media/upload` (`multipart/form-data`: `file`, `usage_type`, `visibility`) → 返回 `MediaAssetOut`（`thumb_url`/`display_url` 指向 `/api/owner/media/{id}/thumb|display`）
 - `GET /api/owner/media/{id}/thumb` & `/display` & `/original` → 站主鉴权读取媒体

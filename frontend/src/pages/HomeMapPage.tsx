@@ -9,10 +9,11 @@ import {
   ExternalLink,
   Film,
   Lock,
+  LogOut,
   Mail,
+  Plus,
   RotateCw,
   Send,
-  Sparkles,
   Star,
   Wrench,
 } from 'lucide-react';
@@ -22,9 +23,11 @@ import { diffCalendarDays, formatCountdownLabel, getTodayParts, toLocalDateIso }
 import { PAGE_TRANSITION } from '@/lib/motion';
 import { formatExifLine, MATURITY_META } from '@/lib/utils';
 import { useAuth } from '@/hooks/useAuth';
+import { preloadCoverStage, useCover } from '@/hooks/useCover';
 import { SpotlightCard } from '@/components/common/SpotlightCard';
 import { HeroPhotoStack } from '@/components/home/HeroPhotoStack';
 import { LiveClock } from '@/components/home/LiveClock';
+import { NowFocusTicker } from '@/components/home/NowFocusTicker';
 import { TodayJournalCard } from '@/components/home/TodayJournalCard';
 import { BUILTIN_TOOLS } from '@/tools/registry';
 import type {
@@ -34,23 +37,12 @@ import type {
   PublicResource,
   PublicShelfItem,
   PublicTimelineResponse,
-  ShelfAccent,
 } from '@/types/api';
 
 // 按需懒加载暗房灯箱，减小首页首屏包体
 const DarkroomLightbox = lazy(() =>
   import('@/components/photo/DarkroomLightbox').then((mod) => ({ default: mod.DarkroomLightbox })),
 );
-
-const SHELF_GRADIENTS: Record<ShelfAccent, string> = {
-  '': 'from-sky-500/80 to-teal-500/80',
-  sky: 'from-sky-500/85 to-cyan-500/80',
-  mint: 'from-emerald-500/85 to-teal-500/80',
-  peach: 'from-orange-400/85 to-amber-500/80',
-  violet: 'from-violet-500/85 to-indigo-500/80',
-  rose: 'from-rose-500/85 to-pink-500/80',
-  ink: 'from-slate-700 to-slate-900',
-};
 
 const SHELF_CAT_LABEL: Record<PublicShelfItem['category'], string> = {
   movie: '电影',
@@ -61,6 +53,29 @@ const SHELF_CAT_LABEL: Record<PublicShelfItem['category'], string> = {
   other: '私藏',
 };
 
+function HomeShelfThumb({ item }: { item: PublicShelfItem }) {
+  const [failed, setFailed] = useState(false);
+  return (
+    <div className="relative w-16 h-12 shrink-0 rounded-md overflow-hidden border border-line/80 bg-[#f2f1ec] dark:bg-slate-900/90 flex items-center justify-center p-1">
+      {item.cover_url && !failed ? (
+        <img
+          src={item.cover_url}
+          alt={item.title}
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          onError={() => setFailed(true)}
+          className="max-w-full max-h-full rounded-[2px] object-contain transition-transform duration-250 group-hover:scale-[1.04]"
+        />
+      ) : (
+        <div className="w-full h-full flex flex-col items-center justify-center text-muted">
+          <span className="text-[10px] font-semibold text-ink">{SHELF_CAT_LABEL[item.category]}</span>
+          <span className="text-[10px] font-mono">★{item.rating}</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /**
  * 首页（/）v2：晨光流光渐变 × 多元交互式 Bento 个人数字空间
  * - 右侧 5 列升级为「今日手帐 / 最近的日子」（彻底撤掉不实用的 ROS 避障模拟）
@@ -69,6 +84,7 @@ const SHELF_CAT_LABEL: Record<PublicShelfItem['category'], string> = {
  */
 export default function HomeMapPage() {
   const { authenticated } = useAuth();
+  const { replayCover } = useCover();
   const today = useMemo(() => getTodayParts(), []);
 
   const [profile, setProfile] = useState<PublicProfile | null>(null);
@@ -80,7 +96,6 @@ export default function HomeMapPage() {
   const [bookmarks, setBookmarks] = useState<PublicResource[]>([]);
   const [timeline, setTimeline] = useState<PublicTimelineResponse | null>(null);
 
-  const [nowIdx, setNowIdx] = useState(0);
   const [expandedPhoto, setExpandedPhoto] = useState(0);
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
   const [noteFilter, setNoteFilter] = useState<'all' | 'til' | 'note'>('all');
@@ -133,6 +148,7 @@ export default function HomeMapPage() {
   const focusList = profile?.now.focus ?? [];
   const visibleNotes = notes.filter((n) => noteFilter === 'all' || n.entry_type === noteFilter).slice(0, 3);
   const postcardEntry = river.find((r) => r.cover_url);
+  const latestEssay = river.find((r) => r.entry_type !== 'letter');
   const lockedLetter = river.find((r) => r.entry_type === 'letter' && r.is_locked);
   const lockedUnlockLocalIso = lockedLetter?.unlock_at ? toLocalDateIso(lockedLetter.unlock_at) : null;
   const daysUntilUnlock = lockedUnlockLocalIso
@@ -158,16 +174,31 @@ export default function HomeMapPage() {
     <m.div {...PAGE_TRANSITION} className="space-y-6">
       {/* ==================== Hero 主视觉带（12 列：7 + 5） ==================== */}
       <SpotlightCard interactive lift={false} className="p-6 sm:p-8 lg:p-10">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs mb-5">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-life-soft border border-life/25 text-life font-semibold">
+              <span className="lamp-pulse w-2 h-2 rounded-full bg-life" />
+              {SITE_CONFIG.hero.statusText}
+            </span>
+            <LiveClock className="px-3 py-1 rounded-full bg-surface-subtle border border-line font-mono tabular-nums text-muted" />
+          </div>
+
+          <button
+            type="button"
+            onMouseEnter={preloadCoverStage}
+            onFocus={preloadCoverStage}
+            onClick={() => replayCover()}
+            title="退出主页，回到「越过晨昏线」全屏封面"
+            aria-label="退出主页，返回全屏开屏封面"
+            className="group inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-line bg-surface-subtle/85 hover:bg-surface-solid hover:border-life/40 text-muted hover:text-ink font-medium transition-all cursor-pointer"
+          >
+            <LogOut className="w-3.5 h-3.5 transition-transform duration-200 group-hover:translate-x-0.5" />
+            <span>退出</span>
+          </button>
+        </div>
+
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
           <div className="lg:col-span-7 space-y-5">
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-life-soft border border-life/25 text-life font-semibold">
-                <span className="lamp-pulse w-2 h-2 rounded-full bg-life" />
-                {SITE_CONFIG.hero.statusText}
-              </span>
-              <LiveClock className="px-3 py-1 rounded-full bg-surface-subtle border border-line font-mono tabular-nums text-muted" />
-            </div>
-
             <h1 className="text-[1.65rem] sm:text-4xl lg:text-[2.7rem] font-extrabold tracking-tight leading-[1.2] text-ink text-balance">
               {SITE_CONFIG.hero.headlineLine1}
               <br />
@@ -179,32 +210,8 @@ export default function HomeMapPage() {
                 '这里是我的个人数字空间：记下每天的日程与心情、收藏喜欢的书影音游戏、存放光影切片，也备着顺手的轻工具与云中转站。'}
             </p>
 
-            {/* 可点击切换的 /now 近况焦点条 */}
-            {focusList.length > 0 && (
-              <div className="rounded-2xl bg-surface-subtle/85 border border-line p-3.5 space-y-2 max-w-xl">
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="inline-flex items-center gap-1.5 font-mono font-semibold text-life">
-                    <Sparkles className="w-3.5 h-3.5" /> /NOW · 最近正在关注
-                  </span>
-                  <div className="flex items-center gap-1">
-                    {focusList.map((_, idx) => (
-                      <button
-                        key={idx}
-                        type="button"
-                        onClick={() => setNowIdx(idx)}
-                        aria-label={`查看第 ${idx + 1} 条近况`}
-                        className={`h-1.5 rounded-full transition-all cursor-pointer ${
-                          nowIdx === idx ? 'w-5 bg-life' : 'w-2 bg-line hover:bg-muted'
-                        }`}
-                      />
-                    ))}
-                  </div>
-                </div>
-                <p className="text-xs sm:text-sm font-medium text-ink">
-                  {focusList[nowIdx % focusList.length]}
-                </p>
-              </div>
-            )}
+            {/* 无缝流动 /now 近况焦点条 */}
+            <NowFocusTicker items={focusList} />
 
             <div className="flex flex-wrap items-center gap-3 pt-1">
               <Link
@@ -353,35 +360,15 @@ export default function HomeMapPage() {
                 {shelf.slice(0, 3).map((item) => (
                   <Link
                     key={item.id}
-                    to="/shelf"
-                    className="flex items-center gap-3 rounded-xl border border-line/70 bg-surface-solid/85 hover:border-life/60 hover:-translate-y-0.5 hover:shadow-md p-2.5 transition-all duration-200"
+                    to={`/shelf?item=${item.id}`}
+                    className="group flex items-center gap-3 rounded-xl border border-line/70 bg-surface-solid/85 hover:border-life/60 hover:-translate-y-0.5 hover:shadow-md p-2.5 transition-all duration-200"
                   >
-                    {item.cover_url ? (
-                      <img
-                        src={item.cover_url}
-                        alt={item.title}
-                        className="w-11 h-14 rounded-lg object-cover shrink-0 border border-line"
-                      />
-                    ) : (
-                      <div
-                        style={
-                          /^#[0-9a-f]{3,8}$/i.test(item.accent_color || '')
-                            ? { backgroundImage: `linear-gradient(135deg, ${item.accent_color}, ${item.accent_color}bb)` }
-                            : undefined
-                        }
-                        className={`w-11 h-14 rounded-lg ${
-                          /^#[0-9a-f]{3,8}$/i.test(item.accent_color || '')
-                            ? ''
-                            : `bg-gradient-to-br ${SHELF_GRADIENTS[item.accent_color || 'sky'] ?? SHELF_GRADIENTS.sky}`
-                        } text-white flex flex-col items-center justify-center shrink-0 shadow-xs`}
-                      >
-                        <span className="text-[10px] font-bold">{SHELF_CAT_LABEL[item.category]}</span>
-                        <span className="text-[10px] font-mono opacity-90">★{item.rating}</span>
-                      </div>
-                    )}
+                    <HomeShelfThumb item={item} />
                     <div className="min-w-0 flex-1 space-y-0.5">
                       <div className="flex items-center justify-between gap-1">
-                        <span className="text-xs font-bold text-ink truncate">{item.title}</span>
+                        <span className="text-xs font-bold text-ink group-hover:text-life transition-colors truncate">
+                          {item.title}
+                        </span>
                         <span className="inline-flex items-center gap-0.5 text-[10px] font-mono text-amber-600 dark:text-amber-400 shrink-0">
                           <Star className="w-2.5 h-2.5 fill-current" />
                           {item.rating}
@@ -406,34 +393,43 @@ export default function HomeMapPage() {
           </SpotlightCard>
         )}
 
-        {/* Col 2：笔记与 TIL */}
+        {/* Col 2：笔记与小记 */}
         {HOME_MODULES.notesAndTil && (
           <SpotlightCard className="lg:col-span-4 p-5 sm:p-6 flex flex-col justify-between gap-4">
             <div className="space-y-3">
               <div className="flex items-start justify-between gap-2">
                 <div className="space-y-1">
                   <span className="block text-[11px] font-mono uppercase tracking-[0.12em] text-life font-semibold">
-                    NOTES &amp; TIL · 思考归档
+                    NOTES · 思考归档
                   </span>
-                  <h2 className="text-lg font-bold text-ink leading-snug">笔记与今日小记</h2>
+                  <h2 className="text-lg font-bold text-ink leading-snug">笔记与小记</h2>
                 </div>
-                <BookOpen className="w-5 h-5 text-life shrink-0" />
+                {authenticated ? (
+                  <Link
+                    to="/desk/write?new=til"
+                    className="shrink-0 min-h-[28px] px-2.5 py-1 rounded-lg bg-life-soft text-life text-[11px] font-semibold inline-flex items-center gap-1 hover:opacity-90 transition-opacity"
+                  >
+                    <Plus className="w-3 h-3" /> 写小记
+                  </Link>
+                ) : (
+                  <BookOpen className="w-5 h-5 text-life shrink-0" />
+                )}
               </div>
 
               <div className="inline-flex rounded-xl border border-line bg-surface-subtle p-0.5 text-xs">
                 {(
                   [
                     ['all', '全部'],
-                    ['til', 'TIL 短记'],
-                    ['note', '长文'],
+                    ['til', '随手小记'],
+                    ['note', '深度长文'],
                   ] as const
                 ).map(([k, label]) => (
                   <button
                     key={k}
                     type="button"
                     onClick={() => setNoteFilter(k)}
-                    className={`px-2.5 py-1 rounded-lg font-medium cursor-pointer ${
-                      noteFilter === k ? 'bg-surface-solid text-ink shadow-xs' : 'text-muted'
+                    className={`px-2.5 py-1 rounded-lg font-medium cursor-pointer transition-colors ${
+                      noteFilter === k ? 'bg-surface-solid text-ink shadow-xs' : 'text-muted hover:text-ink'
                     }`}
                   >
                     {label}
@@ -442,26 +438,65 @@ export default function HomeMapPage() {
               </div>
 
               <div className="space-y-2.5">
-                {visibleNotes.map((item) => {
-                  const mInfo = item.maturity ? MATURITY_META[item.maturity] : null;
-                  return (
-                    <Link
-                      key={item.slug}
-                      to={`/library/${item.slug}`}
-                      className="block rounded-xl border border-line/70 bg-surface-solid/85 hover:border-life/60 hover:-translate-y-0.5 hover:shadow-md p-3 transition-all duration-200 space-y-1"
-                    >
-                      <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-muted">
-                        <span className="text-explore font-semibold uppercase">{item.entry_type}</span>
-                        <span>
-                          {mInfo ? `${mInfo.icon} ` : ''}
-                          {toLocalDateIso(item.occurred_at)}
-                        </span>
+                {visibleNotes.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-line bg-surface-subtle/50 p-5 text-center space-y-3">
+                    <p className="text-xs text-muted leading-relaxed">
+                      {notes.length === 0
+                        ? authenticated
+                          ? '这里还没有公开的笔记或小记，随时记下几行灵感或一篇整理。'
+                          : '暂无公开笔记，整理好后会陆续放在这里。'
+                        : '当前筛选分类下还没有内容。'}
+                    </p>
+                    {notes.length > 0 && noteFilter !== 'all' ? (
+                      <button
+                        type="button"
+                        onClick={() => setNoteFilter('all')}
+                        className="px-3 py-1 rounded-lg border border-line bg-surface-solid text-xs font-semibold text-ink hover:border-life cursor-pointer"
+                      >
+                        查看全部笔记
+                      </button>
+                    ) : authenticated ? (
+                      <div className="flex flex-wrap items-center justify-center gap-2">
+                        <Link
+                          to="/desk/write?new=til"
+                          className="px-3 py-1.5 rounded-lg bg-explore-soft text-explore text-xs font-semibold inline-flex items-center gap-1 hover:opacity-90"
+                        >
+                          <Plus className="w-3 h-3" /> 写随手小记
+                        </Link>
+                        <Link
+                          to="/desk/write?new=note"
+                          className="px-3 py-1.5 rounded-lg bg-life-soft text-life text-xs font-semibold inline-flex items-center gap-1 hover:opacity-90"
+                        >
+                          <Plus className="w-3 h-3" /> 写深度长文
+                        </Link>
                       </div>
-                      <div className="text-sm font-bold text-ink line-clamp-1">{item.title}</div>
-                      <p className="text-xs text-muted line-clamp-1">{item.summary}</p>
-                    </Link>
-                  );
-                })}
+                    ) : null}
+                  </div>
+                ) : (
+                  visibleNotes.map((item) => {
+                    const mInfo = item.maturity ? MATURITY_META[item.maturity] : null;
+                    const isQuickNote = item.entry_type === 'til';
+                    return (
+                      <Link
+                        key={item.slug}
+                        to={`/library/${item.slug}`}
+                        className="block rounded-xl border border-line/70 bg-surface-solid/85 hover:border-life/60 hover:-translate-y-0.5 hover:shadow-md p-3 transition-all duration-200 space-y-1"
+                      >
+                        <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-muted">
+                          <span className={`font-sans font-semibold ${isQuickNote ? 'text-explore' : 'text-life'}`}>
+                            {isQuickNote ? '随手小记' : '深度长文'}
+                          </span>
+                          <span>
+                            {mInfo ? `${mInfo.icon} ` : ''}
+                            {toLocalDateIso(item.occurred_at)}
+                          </span>
+                        </div>
+                        <div className="text-sm font-bold text-ink line-clamp-1">{item.title}</div>
+                        {item.summary && <p className="text-xs text-muted line-clamp-1">{item.summary}</p>}
+                      </Link>
+                    );
+                  })
+                )}
               </div>
             </div>
 
@@ -680,9 +715,42 @@ export default function HomeMapPage() {
                     </div>
                   )}
                 </div>
+              ) : latestEssay ? (
+                <Link
+                  to={`/river/${latestEssay.slug}`}
+                  className="rounded-2xl border border-line bg-surface-solid/85 hover:border-life/60 p-4 flex flex-col justify-between gap-2.5 transition-colors"
+                >
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px] font-mono text-muted">
+                      <span className="font-sans font-semibold text-life">最新随笔</span>
+                      <span>{toLocalDateIso(latestEssay.occurred_at)}</span>
+                    </div>
+                    <div className="text-sm font-bold text-ink line-clamp-1">{latestEssay.title}</div>
+                    <p className="text-xs text-muted line-clamp-2 leading-relaxed">
+                      {latestEssay.summary || '点击阅读这篇随笔全文...'}
+                    </p>
+                  </div>
+                  <div className="text-[11px] text-life font-semibold inline-flex items-center justify-between pt-2 border-t border-dashed border-line">
+                    <span>{authenticated ? '给随笔配封面即可翻转成明信片' : '读完整随笔'}</span>
+                    <ArrowRight className="w-3 h-3" />
+                  </div>
+                </Link>
               ) : (
-                <div className="rounded-2xl border border-dashed border-line p-4 flex items-center justify-center text-xs text-muted">
-                  暂无带图明信片随笔
+                <div className="rounded-2xl border border-dashed border-line bg-surface-subtle/50 p-4 flex flex-col justify-between gap-2 text-xs text-muted">
+                  <span className="font-semibold text-ink">生活明信片</span>
+                  <p>
+                    {authenticated
+                      ? '写一篇日常随笔并上传封面图，就会变成一张可以翻转的明信片。'
+                      : '暂无公开随笔，敬请期待。'}
+                  </p>
+                  {authenticated && (
+                    <Link
+                      to="/desk/write?new=essay"
+                      className="font-semibold text-life hover:underline inline-flex items-center gap-1"
+                    >
+                      <Plus className="w-3.5 h-3.5" /> 写第一篇随笔
+                    </Link>
+                  )}
                 </div>
               )}
 
@@ -714,9 +782,19 @@ export default function HomeMapPage() {
                     <Mail className="w-3.5 h-3.5 text-life" /> 时光信封
                   </span>
                   <p>当前没有尚未到期的封存信件，所有已寄出的信都可以直接拆开阅读。</p>
-                  <Link to="/river" className="font-semibold text-life hover:underline">
-                    去随笔页看看 →
-                  </Link>
+                  <div className="flex items-center justify-between gap-2">
+                    <Link to="/river" className="font-semibold text-life hover:underline">
+                      去随笔页看看 →
+                    </Link>
+                    {authenticated && (
+                      <Link
+                        to="/desk/write?new=letter"
+                        className="font-semibold text-explore hover:underline inline-flex items-center gap-0.5"
+                      >
+                        <Plus className="w-3 h-3" /> 封存一封信
+                      </Link>
+                    )}
+                  </div>
                 </div>
               )}
             </div>

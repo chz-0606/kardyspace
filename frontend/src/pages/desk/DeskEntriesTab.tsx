@@ -1,9 +1,34 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Eye, EyeOff, ImagePlus, Lock, Pin, Plus, RotateCcw, Save, Search, Trash2, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  BookOpen,
+  Feather,
+  FileText,
+  Globe,
+  ImagePlus,
+  Lock,
+  Mail,
+  Pin,
+  Plus,
+  RotateCcw,
+  Save,
+  Search,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { api } from '@/lib/api';
 import { ApiError } from '@/lib/api/client';
 import { toLocalDateIso } from '@/lib/date';
+import {
+  canonicalStationForType,
+  getEntryPreset,
+  getStationLabel,
+  isEntryStationMismatched,
+  parsePresetQuery,
+  WRITING_PRESETS,
+} from '@/lib/entryMeta';
 import { SafeMarkdown } from '@/components/markdown/SafeMarkdown';
 import type { StationId } from '@/config/site';
 import type { EntryType, MaturityLevel, OwnerEntry } from '@/types/api';
@@ -15,13 +40,7 @@ interface DeskEntriesTabProps {
   onError: (msg: string) => void;
 }
 
-const FILTER_OPTIONS = [
-  { key: 'all', label: '全部' },
-  { key: 'library', label: '笔记 / TIL' },
-  { key: 'river', label: '随笔 / 信封' },
-  { key: 'studio', label: '项目档案' },
-  { key: 'vault', label: '私人储物间' },
-] as const;
+type PublishMode = 'draft' | 'private' | 'public';
 
 const RECOVERY_KEY = 'kardy_desk_recovery_draft_v1';
 
@@ -33,12 +52,55 @@ interface RecoverySnapshot {
   savedAt: string;
 }
 
+function getPresetIcon(type: EntryType) {
+  switch (type) {
+    case 'til':
+      return Sparkles;
+    case 'note':
+      return BookOpen;
+    case 'essay':
+      return Feather;
+    case 'letter':
+      return Mail;
+    case 'vault':
+      return Lock;
+    default:
+      return FileText;
+  }
+}
+
+function resolvePublishMode(
+  entryType: EntryType,
+  visibility: 'public' | 'private',
+  publishStatus: 'draft' | 'published',
+): PublishMode {
+  if (entryType === 'vault') {
+    return publishStatus === 'published' ? 'private' : 'draft';
+  }
+  if (visibility === 'public' && publishStatus === 'published') return 'public';
+  if (publishStatus === 'published') return 'private';
+  return 'draft';
+}
+
+function splitPublishMode(
+  mode: PublishMode,
+  entryType: EntryType,
+): { visibility: 'public' | 'private'; publishStatus: 'draft' | 'published' } {
+  if (entryType === 'vault') {
+    return { visibility: 'private', publishStatus: mode === 'private' ? 'published' : 'draft' };
+  }
+  if (mode === 'public') return { visibility: 'public', publishStatus: 'published' };
+  if (mode === 'private') return { visibility: 'private', publishStatus: 'published' };
+  return { visibility: 'private', publishStatus: 'draft' };
+}
+
 /**
- * 书桌内容与私人储物间全量编辑器（v2.1 强化安全与防丢）
- * - 独立暂存稿保留：普通修改标签/置顶不会静默覆盖未载入的 draft_content_md
- * - 上传会话隔离：正文插图校验 editSessionRef，上传期间禁用切换与提交，并支持移除已删配图引用
- * - 时光信封时间精度保护：未修改解锁日期时完整保留原始 unlock_at 时间戳
- * - 编辑防丢与 409 冲突救援：sessionStorage 自动留存未保存正文、离开提示、冲突一键复制刷新
+ * 书桌内容与私人储物间全量编辑器（v2.2 方案 A 重构）
+ * - 取消互相冲突的“归属板块”下拉框：顶部 5 个直观写作卡片单选即自动绑定唯一板块，彻底杜绝串台
+ * - 合并“公开/私密 + 草稿/已发布”为直观三态发布胶囊（存为草稿 / 仅自己看 / 公开发布）
+ * - 支持封面图上传与一键移除（随笔配图即自动成为首页可翻转明信片）
+ * - 支持 ?new=til|note|essay|letter|vault 从前台页面直达对应类型写作
+ * - 完整保留 409 冲突救援、独立暂存稿保护、上传会话隔离与 sessionStorage 防丢草稿
  */
 export function DeskEntriesTab({ entries, initialFilter = 'all', onChanged, onError }: DeskEntriesTabProps) {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -54,16 +116,18 @@ export function DeskEntriesTab({ entries, initialFilter = 'all', onChanged, onEr
   const [loadedDraftMd, setLoadedDraftMd] = useState<string | null>(null);
   const [draftAction, setDraftAction] = useState<'preserve' | 'clear'>('preserve');
   const [isCurrentlyPublished, setIsCurrentlyPublished] = useState(false);
+  const [legacyMismatchFrom, setLegacyMismatchFrom] = useState<StationId | null>(null);
 
   const [title, setTitle] = useState('');
-  const [stationId, setStationId] = useState<StationId>('library');
   const [entryType, setEntryType] = useState<EntryType>(isVaultInit ? 'vault' : 'til');
+  const [publishMode, setPublishMode] = useState<PublishMode>('draft');
   const [maturity, setMaturity] = useState<MaturityLevel>('seed');
   const [tagsText, setTagsText] = useState('');
   const [summary, setSummary] = useState('');
   const [contentMd, setContentMd] = useState('');
-  const [visibility, setVisibility] = useState<'public' | 'private'>('private');
-  const [publishStatus, setPublishStatus] = useState<'draft' | 'published'>('draft');
+  const [coverMediaId, setCoverMediaId] = useState<number | null>(null);
+  const [coverPreviewUrl, setCoverPreviewUrl] = useState<string | null>(null);
+  const [coverTouched, setCoverTouched] = useState(false);
   const [unlockAt, setUnlockAt] = useState('');
   const [origUnlockAt, setOrigUnlockAt] = useState<string | null>(null);
   const [origUnlockDate, setOrigUnlockDate] = useState('');
@@ -74,6 +138,7 @@ export function DeskEntriesTab({ entries, initialFilter = 'all', onChanged, onEr
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [uploadingImg, setUploadingImg] = useState(false);
+  const [uploadingCover, setUploadingCover] = useState(false);
   const [conflictNotice, setConflictNotice] = useState(false);
   const [recovery, setRecovery] = useState<RecoverySnapshot | null>(() => {
     if (typeof window === 'undefined') return null;
@@ -85,7 +150,25 @@ export function DeskEntriesTab({ entries, initialFilter = 'all', onChanged, onEr
     }
   });
 
-  const busy = saving || uploadingImg;
+  const busy = saving || uploadingImg || uploadingCover;
+  const activePreset = getEntryPreset(entryType);
+  const stationId = canonicalStationForType(entryType);
+  const { visibility, publishStatus } = splitPublishMode(publishMode, entryType);
+
+  const hasLegacyStudio = useMemo(() => entries.some((e) => e.station_id === 'studio'), [entries]);
+
+  const filterOptions = useMemo(() => {
+    const base: Array<{ key: 'all' | 'library' | 'river' | 'studio' | 'vault'; label: string }> = [
+      { key: 'all', label: '全部' },
+      { key: 'library', label: '笔记' },
+      { key: 'river', label: '随笔 / 信封' },
+      { key: 'vault', label: '私人储物间' },
+    ];
+    if (hasLegacyStudio || filter === 'studio') {
+      base.splice(3, 0, { key: 'studio', label: '项目归档' });
+    }
+    return base;
+  }, [hasLegacyStudio, filter]);
 
   const clearRecovery = () => {
     setRecovery(null);
@@ -122,25 +205,27 @@ export function DeskEntriesTab({ entries, initialFilter = 'all', onChanged, onEr
     return () => window.removeEventListener('beforeunload', onUnload);
   }, [dirty, editingId, title, summary, contentMd]);
 
-  const resetForm = (presetVault = false) => {
+  const resetForm = (presetType?: EntryType) => {
     if (busy) return;
     editSessionRef.current += 1;
+    const nextType: EntryType =
+      presetType ?? (filter === 'vault' ? 'vault' : filter === 'river' ? 'essay' : 'til');
     setEditingId(undefined);
     setExpectedVersion(1);
     setLoadedDraftMd(null);
     setDraftAction('preserve');
     setIsCurrentlyPublished(false);
+    setLegacyMismatchFrom(null);
     setTitle('');
-    setStationId(presetVault ? 'library' : filter === 'river' ? 'river' : filter === 'studio' ? 'studio' : 'library');
-    setEntryType(
-      presetVault ? 'vault' : filter === 'river' ? 'essay' : filter === 'studio' ? 'project' : 'til',
-    );
+    setEntryType(nextType);
+    setPublishMode('draft');
     setMaturity('seed');
     setTagsText('');
     setSummary('');
     setContentMd('');
-    setVisibility('private');
-    setPublishStatus('draft');
+    setCoverMediaId(null);
+    setCoverPreviewUrl(null);
+    setCoverTouched(false);
     setUnlockAt('');
     setOrigUnlockAt(null);
     setOrigUnlockDate('');
@@ -161,15 +246,17 @@ export function DeskEntriesTab({ entries, initialFilter = 'all', onChanged, onEr
     setLoadedDraftMd(item.draft_content_md ?? null);
     setDraftAction('preserve');
     setIsCurrentlyPublished(item.publish_status === 'published' && item.visibility === 'public');
+    setLegacyMismatchFrom(isEntryStationMismatched(item) ? item.station_id : null);
     setTitle(item.title);
-    setStationId(item.station_id);
     setEntryType(item.entry_type);
+    setPublishMode(resolvePublishMode(item.entry_type, item.visibility, item.publish_status));
     setMaturity(item.maturity ?? 'seed');
     setTagsText(item.tags.join(', '));
     setSummary(item.summary);
     setContentMd(item.content_md);
-    setVisibility(item.visibility);
-    setPublishStatus(item.publish_status);
+    setCoverMediaId(item.cover_media_id ?? null);
+    setCoverPreviewUrl(item.cover_url ?? null);
+    setCoverTouched(false);
     setUnlockAt(localUnlock);
     setOrigUnlockAt(item.unlock_at ?? null);
     setOrigUnlockDate(localUnlock);
@@ -187,13 +274,23 @@ export function DeskEntriesTab({ entries, initialFilter = 'all', onChanged, onEr
     setFilter(initialFilter);
     if (initialFilter === 'vault' && !editingId) {
       setEntryType('vault');
-      setVisibility('private');
-      setPublishStatus('draft');
+      setPublishMode('draft');
     }
   }, [initialFilter, editingId]);
 
-  // 支持全局搜索带 ?id=123 直接打开对应条目编辑
+  // 支持从前台各板块通过 ?new=til|note|essay|letter|vault 或全局搜索 ?id=123 直达
   useEffect(() => {
+    const rawNew = searchParams.get('new');
+    const presetNew = parsePresetQuery(rawNew);
+    if (presetNew) {
+      resetForm(presetNew);
+      if (presetNew === 'vault') setFilter('vault');
+      else if (presetNew === 'essay' || presetNew === 'letter') setFilter('river');
+      else setFilter('library');
+      setSearchParams({}, { replace: true });
+      return;
+    }
+
     const rawId = searchParams.get('id');
     if (!rawId || entries.length === 0) return;
     const found = entries.find((e) => String(e.id) === rawId);
@@ -204,10 +301,18 @@ export function DeskEntriesTab({ entries, initialFilter = 'all', onChanged, onEr
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams, entries]);
 
+  const handleSelectType = (nextType: EntryType) => {
+    setEntryType(nextType);
+    if (nextType === 'vault' && publishMode === 'public') {
+      setPublishMode('private');
+    }
+    setDirty(true);
+  };
+
   const submitSave = async (stageDraftOnly: boolean) => {
     if (!title.trim() || busy) return;
     if (entryType === 'letter' && visibility === 'public' && publishStatus === 'published' && !unlockAt) {
-      onError('公开时光信封请先选择解锁日期（若要立即拆封阅读，请选择今天或过去日期）');
+      onError('公开发布时光信封请先选择解锁日期（若要立即拆封阅读，请选择今天或过去日期）');
       return;
     }
 
@@ -243,6 +348,8 @@ export function DeskEntriesTab({ entries, initialFilter = 'all', onChanged, onEr
           ? null
           : undefined;
 
+      const effectiveCoverId = coverTouched ? coverMediaId : undefined;
+
       const saved = await api.saveOwnerEntry({
         id: editingId,
         title: title.trim(),
@@ -252,8 +359,9 @@ export function DeskEntriesTab({ entries, initialFilter = 'all', onChanged, onEr
         summary: summary.trim(),
         content_md: contentMd,
         draft_content_md: draftField,
+        cover_media_id: effectiveCoverId,
         media_ids: effectiveMediaIds,
-        visibility: entryType === 'vault' ? 'private' : visibility,
+        visibility,
         publish_status: publishStatus,
         tags,
         unlock_at: effectiveUnlock,
@@ -269,18 +377,31 @@ export function DeskEntriesTab({ entries, initialFilter = 'all', onChanged, onEr
         setLoadedDraftMd(saved.draft_content_md ?? null);
         setDraftAction('preserve');
         setIsCurrentlyPublished(saved.publish_status === 'published' && saved.visibility === 'public');
+        setLegacyMismatchFrom(null);
+        if (!stageDraftOnly) {
+          setCoverMediaId(saved.cover_media_id ?? null);
+          setCoverPreviewUrl(saved.cover_url ?? (effectiveCoverId ? coverPreviewUrl : null));
+          setCoverTouched(false);
+        }
         setMediaIds(saved.media_ids ?? effectiveMediaIds);
         setOrigUnlockAt(saved.unlock_at ?? null);
         setOrigUnlockDate(saved.unlock_at ? toLocalDateIso(saved.unlock_at) : '');
-        setDirty(false);
+        setDirty(stageDraftOnly && coverTouched);
         clearRecovery();
       }
+
+      const preset = getEntryPreset(saved.entry_type);
+      const stateLabel =
+        saved.visibility === 'public' && saved.publish_status === 'published'
+          ? `已公开发布到「${preset.listBadge}」`
+          : saved.publish_status === 'published'
+            ? '已保存为「仅自己可见」'
+            : '已存为草稿';
+
       onChanged(
         stageDraftOnly
           ? `已将修改安全暂存到草稿区（v${saved.version}），线上公开版本不受影响`
-          : `已保存「${saved.title}」（v${saved.version} · ${saved.visibility === 'public' ? '公开' : '私密'}/${
-              saved.publish_status === 'published' ? '已发布' : '草稿'
-            }）`,
+          : `「${saved.title}」${stateLabel}（v${saved.version}）`,
       );
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
@@ -298,16 +419,16 @@ export function DeskEntriesTab({ entries, initialFilter = 'all', onChanged, onEr
     setUploadingImg(true);
     try {
       const usage = entryType === 'vault' ? 'vault' : 'attachment';
+      // 严格按条目当前可见性上传：私密草稿正文配图保持 private，杜绝删图转公开后意外泄露
       const vis = entryType === 'vault' ? 'private' : visibility;
       const uploaded = await api.uploadMedia(file, vis, usage);
-      // 严守编辑会话隔离：若上传期间切换了条目，丢弃过期响应，绝不串写
       if (editSessionRef.current !== sessionToken) return;
       const imgUrl = vis === 'public' && uploaded.public_display_url ? uploaded.public_display_url : uploaded.display_url;
       setMediaIds((prev) => Array.from(new Set([...prev, uploaded.id])));
       setUploadedUrlMap((prev) => ({ ...prev, [uploaded.id]: imgUrl }));
       setContentMd((prev) => `${prev}${prev.endsWith('\n') || !prev ? '' : '\n\n'}![配图](${imgUrl})\n`);
       setDirty(true);
-      onChanged('配图已上传并插入正文（保存后同步绑定公开引用）');
+      onChanged('配图已上传并插入正文（保存条目后生效）');
     } catch (err) {
       if (editSessionRef.current === sessionToken) {
         onError(err instanceof Error ? err.message : '插图上传失败');
@@ -317,10 +438,32 @@ export function DeskEntriesTab({ entries, initialFilter = 'all', onChanged, onEr
     }
   };
 
+  const handleUploadCover = async (file: File | null) => {
+    if (!file || busy || entryType === 'vault') return;
+    const sessionToken = editSessionRef.current;
+    setUploadingCover(true);
+    try {
+      // 后端 may_serve 校验文章必须为公开+已发布+已解锁才会放行封面直链，因此草稿先上传也安全
+      const uploaded = await api.uploadMedia(file, 'public', 'attachment');
+      if (editSessionRef.current !== sessionToken) return;
+      setCoverMediaId(uploaded.id);
+      setCoverPreviewUrl(uploaded.thumb_url || uploaded.display_url);
+      setCoverTouched(true);
+      setDirty(true);
+      onChanged('封面图已上传，点击底部保存后即可在文章和明信片中显示');
+    } catch (err) {
+      if (editSessionRef.current === sessionToken) {
+        onError(err instanceof Error ? err.message : '封面图上传失败');
+      }
+    } finally {
+      setUploadingCover(false);
+    }
+  };
+
   const handleDelete = async (item: OwnerEntry) => {
     try {
       await api.deleteOwnerEntry(item.id);
-      if (editingId === item.id) resetForm(filter === 'vault');
+      if (editingId === item.id) resetForm(filter === 'vault' ? 'vault' : filter === 'river' ? 'essay' : 'til');
       setConfirmDeleteId(null);
       onChanged(`已删除「${item.title}」`);
     } catch (err) {
@@ -344,24 +487,39 @@ export function DeskEntriesTab({ entries, initialFilter = 'all', onChanged, onEr
     return true;
   });
 
+  // 底部提交按钮明确写出动作和去向，所见即所得
+  const primaryActionLabel = (() => {
+    if (saving) return '保存中...';
+    if (uploadingImg || uploadingCover) return '等待图片上传...';
+    if (publishMode === 'public' && entryType !== 'vault') {
+      return entryType === 'letter'
+        ? `封存并发布到「${activePreset.listBadge}」`
+        : `公开发布到「${activePreset.listBadge}」`;
+    }
+    if (publishMode === 'private') {
+      return entryType === 'vault' ? '存入私人储物间' : '保存（仅自己可见）';
+    }
+    return editingId ? '保存草稿更新' : '存为草稿';
+  })();
+
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
       {/* 左侧列表 */}
-      <div className="lg:col-span-4 glass-card rounded-2xl p-4 space-y-3 flex flex-col max-h-[740px]">
+      <div className="lg:col-span-4 glass-card rounded-2xl p-4 space-y-3 flex flex-col max-h-[780px]">
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-sm font-bold text-ink">内容列表（{filtered.length}）</h2>
           <button
             type="button"
             disabled={busy}
-            onClick={() => resetForm(filter === 'vault')}
+            onClick={() => resetForm()}
             className="min-h-[32px] px-2.5 py-1 rounded-lg bg-life-soft text-life text-xs font-semibold inline-flex items-center gap-1 cursor-pointer hover:opacity-90 disabled:opacity-50"
           >
-            <Plus className="w-3.5 h-3.5" /> 新建条目
+            <Plus className="w-3.5 h-3.5" /> 写新内容
           </button>
         </div>
 
         <div className="flex flex-wrap gap-1.5 text-[11px]">
-          {FILTER_OPTIONS.map((opt) => (
+          {filterOptions.map((opt) => (
             <button
               key={opt.key}
               type="button"
@@ -389,71 +547,98 @@ export function DeskEntriesTab({ entries, initialFilter = 'all', onChanged, onEr
 
         <div className="space-y-2 overflow-y-auto pr-0.5 flex-1">
           {filtered.length === 0 && (
-            <div className="py-10 text-center text-xs text-muted">当前分类暂无条目，点击上方「新建条目」开始。</div>
+            <div className="py-10 text-center text-xs text-muted">当前分类暂无条目，点击上方「写新内容」开始。</div>
           )}
-          {filtered.map((item) => (
-            <div
-              key={item.id}
-              className={`rounded-xl border p-3 transition-colors space-y-1.5 ${
-                editingId === item.id
-                  ? 'border-life bg-life-soft/45'
-                  : 'border-line bg-surface-solid/75 hover:border-life/50'
-              }`}
-            >
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => loadForEdit(item)}
-                className="w-full text-left cursor-pointer space-y-1 disabled:opacity-60"
+          {filtered.map((item) => {
+            const preset = getEntryPreset(item.entry_type);
+            const mismatched = isEntryStationMismatched(item);
+            const itemMode = resolvePublishMode(item.entry_type, item.visibility, item.publish_status);
+            return (
+              <div
+                key={item.id}
+                className={`rounded-xl border p-3 transition-colors space-y-1.5 ${
+                  editingId === item.id
+                    ? 'border-life bg-life-soft/45'
+                    : 'border-line bg-surface-solid/75 hover:border-life/50'
+                }`}
               >
-                <div className="text-xs font-bold text-ink line-clamp-1 flex items-center gap-1">
-                  {item.is_pinned && <Pin className="w-3 h-3 text-explore shrink-0" />}
-                  <span className="truncate">{item.title}</span>
-                </div>
-                <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono text-muted">
-                  <span className="px-1.5 py-0.5 rounded bg-surface-subtle text-ink">{item.entry_type}</span>
-                  <span className={item.visibility === 'public' ? 'text-life' : 'text-explore'}>
-                    {item.visibility === 'public' ? '公开' : '私密'}
-                  </span>
-                  <span>· {item.publish_status === 'published' ? '已发布' : '草稿'}</span>
-                  {item.draft_content_md !== null && item.draft_content_md !== undefined && (
-                    <span className="text-explore">· 有暂存稿</span>
-                  )}
-                  <span>· v{item.version}</span>
-                </div>
-              </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => loadForEdit(item)}
+                  className="w-full text-left cursor-pointer space-y-1.5 disabled:opacity-60"
+                >
+                  <div className="text-xs font-bold text-ink line-clamp-1 flex items-center gap-1">
+                    {item.is_pinned && <Pin className="w-3 h-3 text-explore shrink-0" />}
+                    <span className="truncate">{item.title}</span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                    <span
+                      className={`px-1.5 py-0.5 rounded font-medium ${
+                        preset.tone === 'explore'
+                          ? 'bg-explore-soft text-explore'
+                          : preset.tone === 'life'
+                            ? 'bg-life-soft text-life'
+                            : 'bg-surface-subtle text-muted'
+                      }`}
+                    >
+                      {preset.listBadge}
+                    </span>
+                    <span
+                      className={
+                        itemMode === 'public'
+                          ? 'text-life font-medium'
+                          : itemMode === 'private'
+                            ? 'text-muted'
+                            : 'text-explore'
+                      }
+                    >
+                      {itemMode === 'public' ? '公开已发' : itemMode === 'private' ? '仅自己看' : '草稿'}
+                    </span>
+                    {mismatched && (
+                      <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 font-medium inline-flex items-center gap-0.5">
+                        <AlertTriangle className="w-2.5 h-2.5" /> 现位于{getStationLabel(item.station_id)}·点开理顺
+                      </span>
+                    )}
+                    {item.draft_content_md !== null && item.draft_content_md !== undefined && (
+                      <span className="text-explore">· 有暂存稿</span>
+                    )}
+                  </div>
+                </button>
 
-              <div className="flex items-center justify-end gap-1.5 pt-1 border-t border-line/50">
-                {confirmDeleteId === item.id ? (
-                  <>
+                <div className="flex items-center justify-between gap-1.5 pt-1 border-t border-line/50 text-[10px] text-muted">
+                  <span className="font-mono">{toLocalDateIso(item.occurred_at)} · v{item.version}</span>
+                  {confirmDeleteId === item.id ? (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => handleDelete(item)}
+                        className="px-2 py-0.5 rounded bg-explore text-white text-[11px] font-semibold cursor-pointer"
+                      >
+                        确认删除
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(null)}
+                        className="px-2 py-0.5 rounded border border-line text-[11px] text-muted cursor-pointer"
+                      >
+                        取消
+                      </button>
+                    </div>
+                  ) : (
                     <button
                       type="button"
-                      onClick={() => handleDelete(item)}
-                      className="px-2 py-0.5 rounded bg-explore text-white text-[11px] font-semibold cursor-pointer"
+                      onClick={() => setConfirmDeleteId(item.id)}
+                      aria-label={`删除 ${item.title}`}
+                      className="text-[11px] text-muted hover:text-explore inline-flex items-center gap-1 cursor-pointer"
                     >
-                      确认删除
+                      <Trash2 className="w-3 h-3" /> 删除
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDeleteId(null)}
-                      className="px-2 py-0.5 rounded border border-line text-[11px] text-muted cursor-pointer"
-                    >
-                      取消
-                    </button>
-                  </>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setConfirmDeleteId(item.id)}
-                    aria-label={`删除 ${item.title}`}
-                    className="text-[11px] text-muted hover:text-explore inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    <Trash2 className="w-3 h-3" /> 删除
-                  </button>
-                )}
+                  )}
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </div>
 
@@ -467,7 +652,7 @@ export function DeskEntriesTab({ entries, initialFilter = 'all', onChanged, onEr
       >
         <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-line">
           <div className="text-sm font-bold text-ink">
-            {editingId ? `编辑记录 #${editingId}（版本 v${expectedVersion}）` : '新建内容（默认私密草稿，防误发）'}
+            {editingId ? `编辑条目 #${editingId}（v${expectedVersion}）` : '写一篇新内容'}
             {dirty && <span className="ml-2 text-[11px] font-normal text-explore">· 未保存修改</span>}
           </div>
           {entryType === 'vault' && (
@@ -477,7 +662,22 @@ export function DeskEntriesTab({ entries, initialFilter = 'all', onChanged, onEr
           )}
         </div>
 
-        {/* 本地应急恢复草稿条（防会话过期或误关标签页丢稿） */}
+        {/* 旧数据归属错位提醒（点保存自动理顺到当前所选类型的唯一板块） */}
+        {legacyMismatchFrom && (
+          <div className="rounded-xl bg-amber-500/12 border border-amber-500/35 px-3.5 py-2.5 text-xs text-ink flex items-start gap-2">
+            <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+            <div className="space-y-0.5">
+              <div className="font-semibold">
+                检测到旧记录归属错位：它目前落在「{getStationLabel(legacyMismatchFrom)}」板块，但形态是「{activePreset.label}」。
+              </div>
+              <div className="text-muted">
+                请直接在下方 5 个卡片里选你真正想放的分类（比如点「日常随笔」留在随笔，或保留「随手小记」归回笔记），然后点底部保存按钮即可一键理顺。
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* 本地应急恢复草稿条 */}
         {recovery && !dirty && (
           <div className="rounded-xl bg-life-soft/60 border border-life/30 px-3.5 py-2 text-xs flex flex-wrap items-center justify-between gap-2">
             <span className="text-ink">
@@ -534,7 +734,7 @@ export function DeskEntriesTab({ entries, initialFilter = 'all', onChanged, onEr
           </div>
         )}
 
-        {/* 独立暂存稿提醒（明确区分保留、载入与丢弃） */}
+        {/* 独立暂存稿提醒 */}
         {loadedDraftMd !== null && (
           <div className="rounded-xl bg-amber-500/12 border border-amber-500/30 px-3.5 py-2 text-xs flex flex-wrap items-center justify-between gap-2">
             <span className="text-ink font-medium">
@@ -568,82 +768,105 @@ export function DeskEntriesTab({ entries, initialFilter = 'all', onChanged, onEr
           </div>
         )}
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
-          <label className="space-y-1">
-            <span className="text-muted">归属板块</span>
-            <select
-              value={stationId}
-              onChange={(e) => {
-                setStationId(e.target.value as StationId);
-                setDirty(true);
-              }}
-              className="w-full rounded-xl border border-line bg-surface-solid px-3 py-2 text-ink"
-            >
-              <option value="library">学习笔记 (library)</option>
-              <option value="river">日常随笔 (river)</option>
-              <option value="studio">项目档案 (studio)</option>
-            </select>
-          </label>
+        {/* 第一步：单选写作类型（自动决定唯一前台板块，彻底消灭双下拉框冲突） */}
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-semibold text-ink">1. 选择写作类型（自动归入对应板块）</span>
+            <span className="text-[11px] text-muted">
+              去向：<strong className="text-life font-semibold">{activePreset.destination}</strong>
+            </span>
+          </div>
 
-          <label className="space-y-1">
-            <span className="text-muted">内容形态</span>
-            <select
-              value={entryType}
-              onChange={(e) => {
-                const next = e.target.value as EntryType;
-                setEntryType(next);
-                if (next === 'vault') setVisibility('private');
-                if (next === 'essay' || next === 'letter') setStationId('river');
-                if (next === 'project') setStationId('studio');
-                if (next === 'note' || next === 'til') setStationId('library');
-                setDirty(true);
-              }}
-              className="w-full rounded-xl border border-line bg-surface-solid px-3 py-2 text-ink"
-            >
-              <option value="til">TIL 今日小记</option>
-              <option value="note">长笔记</option>
-              <option value="essay">日常随笔</option>
-              <option value="letter">时光信封（设解锁日）</option>
-              <option value="project">项目作品</option>
-              <option value="vault">私人储物间（硬锁私有）</option>
-            </select>
-          </label>
+          <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-2">
+            {WRITING_PRESETS.map((preset) => {
+              const Icon = getPresetIcon(preset.type);
+              const selected = entryType === preset.type;
+              return (
+                <button
+                  key={preset.type}
+                  type="button"
+                  onClick={() => handleSelectType(preset.type)}
+                  className={`rounded-xl border px-3 py-2.5 text-left transition-all cursor-pointer space-y-0.5 ${
+                    selected
+                      ? preset.tone === 'explore'
+                        ? 'border-explore bg-explore-soft/75 shadow-xs'
+                        : preset.tone === 'life'
+                          ? 'border-life bg-life-soft/75 shadow-xs'
+                          : 'border-ink bg-surface-subtle shadow-xs'
+                      : 'border-line bg-surface-solid/75 hover:border-life/50'
+                  }`}
+                >
+                  <div
+                    className={`inline-flex items-center gap-1.5 text-xs font-bold ${
+                      selected
+                        ? preset.tone === 'explore'
+                          ? 'text-explore'
+                          : preset.tone === 'life'
+                            ? 'text-life'
+                            : 'text-ink'
+                        : 'text-ink'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5 shrink-0" />
+                    <span>{preset.label}</span>
+                  </div>
+                  <div className="text-[10px] text-muted truncate">{preset.listBadge}</div>
+                </button>
+              );
+            })}
+          </div>
 
-          <label className="space-y-1">
-            <span className="text-muted">公开 / 私密</span>
-            <select
-              value={entryType === 'vault' ? 'private' : visibility}
-              disabled={entryType === 'vault'}
-              onChange={(e) => {
-                setVisibility(e.target.value as 'public' | 'private');
-                setDirty(true);
-              }}
-              className="w-full rounded-xl border border-line bg-surface-solid px-3 py-2 text-ink disabled:opacity-60"
-            >
-              <option value="private">仅自己可见</option>
-              <option value="public">公开展示</option>
-            </select>
-          </label>
+          <p className="text-[11px] text-muted px-0.5">{activePreset.hint}</p>
 
-          <label className="space-y-1">
-            <span className="text-muted">发布状态</span>
-            <select
-              value={publishStatus}
-              onChange={(e) => {
-                setPublishStatus(e.target.value as 'draft' | 'published');
-                setDirty(true);
-              }}
-              className="w-full rounded-xl border border-line bg-surface-solid px-3 py-2 text-ink"
-            >
-              <option value="draft">草稿（未上线）</option>
-              <option value="published">已发布</option>
-            </select>
-          </label>
+          {entryType === 'project' && (
+            <div className="rounded-lg border border-line bg-surface-subtle/70 px-3 py-1.5 text-[11px] text-muted">
+              当前编辑的是旧版「项目档案」条目，可直接保存修改，或点击上方任意常用卡片转换归属。
+            </div>
+          )}
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-          <label className="space-y-1 sm:col-span-2">
-            <span className="text-muted">标签（逗号或空格分隔）</span>
+        {/* 第二步：三态发布胶囊 + 标签/条件字段 */}
+        <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 text-xs items-end">
+          <div className="sm:col-span-6 space-y-1.5">
+            <span className="font-semibold text-ink block">2. 发布可见性</span>
+            <div className="grid grid-cols-3 gap-1 rounded-xl border border-line bg-surface-subtle p-1">
+              {(
+                [
+                  { key: 'draft', label: '存为草稿', icon: FileText },
+                  { key: 'private', label: '仅自己看', icon: Lock },
+                  { key: 'public', label: '公开发布', icon: Globe },
+                ] as const
+              ).map(({ key, label, icon: Icon }) => {
+                const disabled = entryType === 'vault' && key === 'public';
+                const active = publishMode === key;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    disabled={disabled}
+                    title={disabled ? '私人储物间硬锁私密，无法公开' : undefined}
+                    onClick={() => {
+                      setPublishMode(key);
+                      setDirty(true);
+                    }}
+                    className={`min-h-[32px] px-2 py-1 rounded-lg font-semibold inline-flex items-center justify-center gap-1 transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                      active
+                        ? key === 'public'
+                          ? 'bg-life text-white shadow-xs'
+                          : 'bg-surface-solid text-ink shadow-xs'
+                        : 'text-muted hover:text-ink'
+                    }`}
+                  >
+                    <Icon className="w-3 h-3 shrink-0" />
+                    <span>{label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <label className="sm:col-span-6 space-y-1.5">
+            <span className="text-muted block">标签（逗号或空格分隔）</span>
             <input
               value={tagsText}
               onChange={(e) => {
@@ -654,39 +877,105 @@ export function DeskEntriesTab({ entries, initialFilter = 'all', onChanged, onEr
               className="w-full rounded-xl border border-line bg-surface-solid px-3 py-2 text-ink outline-none focus:border-life"
             />
           </label>
-
-          {entryType === 'letter' ? (
-            <label className="space-y-1">
-              <span className="text-explore font-medium">时光信封解锁日（东八区）</span>
-              <input
-                type="date"
-                required={visibility === 'public' && publishStatus === 'published'}
-                value={unlockAt}
-                onChange={(e) => {
-                  setUnlockAt(e.target.value);
-                  setDirty(true);
-                }}
-                className="w-full rounded-xl border border-explore/40 bg-explore-soft/30 px-3 py-2 font-mono text-ink"
-              />
-            </label>
-          ) : (
-            <label className="space-y-1">
-              <span className="text-muted">成熟度标记</span>
-              <select
-                value={maturity}
-                onChange={(e) => {
-                  setMaturity(e.target.value as MaturityLevel);
-                  setDirty(true);
-                }}
-                className="w-full rounded-xl border border-line bg-surface-solid px-3 py-2 text-ink"
-              >
-                <option value="seed">🌱 刚记下</option>
-                <option value="growing">🌿 整理中</option>
-                <option value="evergreen">🌲 已验证</option>
-              </select>
-            </label>
-          )}
         </div>
+
+        {/* 按类型按需展示：时光信封解锁日 / 笔记成熟度 / 封面图（随笔明信片图） */}
+        {(entryType === 'letter' || activePreset.supportsMaturity || activePreset.supportsCover) && (
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 text-xs items-center">
+            {entryType === 'letter' && (
+              <label className="sm:col-span-5 space-y-1">
+                <span className="text-explore font-semibold block">时光信封解锁日（东八区）</span>
+                <input
+                  type="date"
+                  required={visibility === 'public' && publishStatus === 'published'}
+                  value={unlockAt}
+                  onChange={(e) => {
+                    setUnlockAt(e.target.value);
+                    setDirty(true);
+                  }}
+                  className="w-full rounded-xl border border-explore/40 bg-explore-soft/30 px-3 py-2 font-mono text-ink"
+                />
+              </label>
+            )}
+
+            {activePreset.supportsMaturity && (
+              <label className="sm:col-span-4 space-y-1">
+                <span className="text-muted block">成熟度标记（选填）</span>
+                <select
+                  value={maturity}
+                  onChange={(e) => {
+                    setMaturity(e.target.value as MaturityLevel);
+                    setDirty(true);
+                  }}
+                  className="w-full rounded-xl border border-line bg-surface-solid px-3 py-2 text-ink"
+                >
+                  <option value="seed">🌱 刚记下</option>
+                  <option value="growing">🌿 整理中</option>
+                  <option value="evergreen">🌲 已验证</option>
+                </select>
+              </label>
+            )}
+
+            {activePreset.supportsCover && (
+              <div
+                className={`${
+                  entryType === 'letter'
+                    ? 'sm:col-span-7'
+                    : activePreset.supportsMaturity
+                      ? 'sm:col-span-8'
+                      : 'sm:col-span-12'
+                } space-y-1`}
+              >
+                <span className="text-muted block">
+                  {entryType === 'essay'
+                    ? '封面图（选填，上传后自动在首页变成可翻转生活明信片）'
+                    : '文章封面图（选填）'}
+                </span>
+                <div className="flex flex-wrap items-center gap-2.5 rounded-xl border border-line bg-surface-subtle/60 px-3 py-1.5 min-h-[38px]">
+                  {coverPreviewUrl ? (
+                    <>
+                      <img
+                        src={coverPreviewUrl}
+                        alt="封面预览"
+                        className="w-12 h-8 rounded-md object-cover border border-line shrink-0"
+                      />
+                      <span className="text-[11px] text-ink font-medium">已设封面图</span>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => {
+                          setCoverMediaId(null);
+                          setCoverPreviewUrl(null);
+                          setCoverTouched(true);
+                          setDirty(true);
+                        }}
+                        className="ml-auto text-[11px] text-muted hover:text-explore inline-flex items-center gap-0.5 cursor-pointer"
+                      >
+                        <X className="w-3 h-3" /> 移除
+                      </button>
+                    </>
+                  ) : (
+                    <span className="text-[11px] text-muted">未设封面（纯文字卡片展示）</span>
+                  )}
+                  <label className="ml-auto px-2.5 py-1 rounded-lg border border-line bg-surface-solid hover:border-life text-[11px] font-medium text-ink inline-flex items-center gap-1 cursor-pointer">
+                    <ImagePlus className="w-3 h-3 text-life" />
+                    {uploadingCover ? '上传中...' : coverPreviewUrl ? '更换封面' : '上传封面'}
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      disabled={busy}
+                      onChange={(e) => {
+                        void handleUploadCover(e.target.files?.[0] ?? null);
+                        e.target.value = '';
+                      }}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
 
         <input
           required
@@ -695,7 +984,15 @@ export function DeskEntriesTab({ entries, initialFilter = 'all', onChanged, onEr
             setTitle(e.target.value);
             setDirty(true);
           }}
-          placeholder="输入标题..."
+          placeholder={
+            entryType === 'til'
+              ? '写一句小记标题，例如：杭州初雪 / 今天学到的一个小技巧...'
+              : entryType === 'essay'
+                ? '给这篇随笔起个标题...'
+                : entryType === 'letter'
+                  ? '给未来这封信写个标题...'
+                  : '输入标题...'
+          }
           className="w-full rounded-xl border border-line bg-surface-solid px-3.5 py-2.5 text-base font-bold text-ink outline-none focus:border-life"
         />
 
@@ -706,12 +1003,12 @@ export function DeskEntriesTab({ entries, initialFilter = 'all', onChanged, onEr
               setSummary(e.target.value);
               setDirty(true);
             }}
-            placeholder="一句话摘要（选填）"
+            placeholder="一句话摘要（选填，会显示在卡片列表里）"
             className="flex-1 min-w-[200px] rounded-xl border border-line bg-surface-solid px-3.5 py-2 text-xs text-ink outline-none focus:border-life"
           />
           <label className="min-h-[34px] px-3 py-1.5 rounded-xl border border-line bg-surface-solid hover:border-life text-xs font-medium text-ink inline-flex items-center gap-1.5 cursor-pointer">
             <ImagePlus className="w-3.5 h-3.5 text-life" />
-            {uploadingImg ? '上传中...' : '插入配图'}
+            {uploadingImg ? '上传中...' : '正文插图'}
             <input
               type="file"
               accept="image/jpeg,image/png,image/webp"
@@ -725,10 +1022,10 @@ export function DeskEntriesTab({ entries, initialFilter = 'all', onChanged, onEr
           </label>
         </div>
 
-        {/* 已关联附件引用管理：删图后可一键解除公开关联 */}
+        {/* 已关联附件引用管理 */}
         {mediaIds.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted">
-            <span>已关联配图引用：</span>
+            <span>已关联正文配图：</span>
             {mediaIds.map((mid) => (
               <span
                 key={mid}
@@ -759,7 +1056,7 @@ export function DeskEntriesTab({ entries, initialFilter = 'all', onChanged, onEr
               setContentMd(e.target.value);
               setDirty(true);
             }}
-            placeholder="使用 Markdown 写作，支持代码块、列表、引用..."
+            placeholder="使用 Markdown 写作，支持标题、代码块、列表、引用..."
             className="w-full rounded-xl border border-line bg-surface-solid p-3.5 text-sm font-mono text-ink outline-none focus:border-life"
           />
           <div className="rounded-xl border border-line bg-surface-subtle/60 p-3.5 overflow-y-auto max-h-[275px]">
@@ -797,18 +1094,6 @@ export function DeskEntriesTab({ entries, initialFilter = 'all', onChanged, onEr
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[11px] text-muted inline-flex items-center gap-1">
-              {visibility === 'public' && publishStatus === 'published' && entryType !== 'vault' ? (
-                <>
-                  <Eye className="w-3.5 h-3.5 text-life" /> 公开可见
-                </>
-              ) : (
-                <>
-                  <EyeOff className="w-3.5 h-3.5 text-explore" /> 仅后台可见
-                </>
-              )}
-            </span>
-
             {editingId && isCurrentlyPublished && (
               <button
                 type="button"
@@ -823,9 +1108,13 @@ export function DeskEntriesTab({ entries, initialFilter = 'all', onChanged, onEr
             <button
               type="submit"
               disabled={busy}
-              className="min-h-[40px] px-5 py-2 rounded-xl bg-ink text-canvas text-xs font-semibold cursor-pointer hover:opacity-90 disabled:opacity-60"
+              className={`min-h-[40px] px-5 py-2 rounded-xl text-xs font-semibold cursor-pointer hover:opacity-90 disabled:opacity-60 transition-opacity ${
+                publishMode === 'public' && entryType !== 'vault'
+                  ? 'bg-gradient-to-r from-life to-sky-600 dark:from-teal-500/90 dark:to-cyan-600/90 text-white shadow-sm'
+                  : 'bg-ink text-canvas'
+              }`}
             >
-              {saving ? '保存中...' : uploadingImg ? '等待插图上传...' : editingId ? '保存并同步状态' : '保存条目'}
+              {primaryActionLabel}
             </button>
           </div>
         </div>

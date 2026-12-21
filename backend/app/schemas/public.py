@@ -43,6 +43,13 @@ class Uses(BaseModel):
     items: list[Tool]
 
 
+class CoverConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    enabled: bool = True
+    show_ring: bool = False
+    show_constellations: bool = True
+
+
 class Profile(BaseModel):
     name: str = "Kardy"
     tagline: str = ""
@@ -51,6 +58,7 @@ class Profile(BaseModel):
     links: list[Link] = []
     now: Now = Field(default_factory=Now)
     uses: list[Uses] = []
+    cover: CoverConfig = Field(default_factory=CoverConfig)
 
 
 class Featured(BaseModel):

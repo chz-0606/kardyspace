@@ -5,15 +5,37 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="description" content="Kardy 的个人数字空间：晨光流光交互首页、相机摄影暗房、学习笔记与 TIL、纯前端微工具与生活时间轴。" />
     <title>Kardy · 个人空间</title>
-    <!-- 主题无闪烁初始化脚本：默认浅色晨光，若用户手动切过深色则提前挂载 class -->
+    <!-- 主题无闪烁初始化脚本：默认跟随系统，18:00~次日 06:00 自动黑夜；同昼夜段内尊重用户手动切换 -->
     <script>
       (function () {
+        var now = new Date();
+        var h = now.getHours();
+        var isNight = h >= 18 || h < 6;
+        var theme = null;
         try {
-          var saved = localStorage.getItem('kardy-theme');
-          if (saved === 'dark') {
-            document.documentElement.classList.add('dark');
+          var anchor = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (h < 6 ? 1 : 0));
+          var pad = function (n) { return n < 10 ? '0' + n : '' + n; };
+          var period = anchor.getFullYear() + '-' + pad(anchor.getMonth() + 1) + '-' + pad(anchor.getDate()) + (isNight ? '-night' : '-day');
+          var raw = localStorage.getItem('kardy-theme-override-v2');
+          if (raw) {
+            var parsed = JSON.parse(raw);
+            if (parsed && parsed.period === period && (parsed.theme === 'light' || parsed.theme === 'dark')) {
+              theme = parsed.theme;
+            }
           }
         } catch (e) {}
+        if (!theme) {
+          var sysDark = false;
+          try {
+            sysDark = !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+          } catch (e) {}
+          theme = (isNight || sysDark) ? 'dark' : 'light';
+        }
+        if (theme === 'dark') {
+          document.documentElement.classList.add('dark');
+        } else {
+          document.documentElement.classList.remove('dark');
+        }
       })();
     </script>
   </head>

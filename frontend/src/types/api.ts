@@ -51,6 +51,12 @@ export interface UsesGroup {
   items: { name: string; detail: string; note?: string }[];
 }
 
+export interface CoverConfig {
+  enabled: boolean;
+  show_ring: boolean;
+  show_constellations: boolean;
+}
+
 export interface PublicProfile {
   name: string;
   tagline: string;
@@ -59,6 +65,7 @@ export interface PublicProfile {
   links: { label: string; url: string; handle: string }[];
   now: NowSnapshot;
   uses: UsesGroup[];
+  cover?: CoverConfig;
 }
 
 export interface HomeFeaturedItem {

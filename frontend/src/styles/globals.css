@@ -6,8 +6,20 @@
     color: var(--text-ink);
     font-family: var(--font-sans);
     scroll-behavior: smooth;
+    scrollbar-gutter: stable;
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
+  }
+
+  /* 封面全屏激活时临时释放右侧滚动条预留槽，确保 100vw 边缘无白条（底层位移由 body paddingRight 精确补偿） */
+  html.cover-active {
+    scrollbar-gutter: auto;
+    overflow: hidden;
+  }
+
+  @keyframes coverMistFadeIn {
+    from { opacity: 0; }
+    to { opacity: 1; }
   }
 
   body {
@@ -154,6 +166,257 @@
   color: var(--accent-life);
   text-decoration: underline;
   text-underline-offset: 3px;
+}
+
+/* ==================== 私藏架 · 沉浸流光 × 3D 空间封面流体系 ==================== */
+.shelf-cinema-scope {
+  --shelf-glass: linear-gradient(
+    155deg,
+    rgba(255, 255, 255, 0.56) 0%,
+    rgba(255, 255, 255, 0.36) 55%,
+    rgba(248, 251, 255, 0.48) 100%
+  );
+  --shelf-glass-strong: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.74) 0%,
+    rgba(255, 255, 255, 0.54) 100%
+  );
+  --shelf-glass-border: rgba(255, 255, 255, 0.72);
+  --shelf-hairline: rgba(19, 34, 43, 0.09);
+  --shelf-gold: #c98a1e;
+  --shelf-stage-shadow:
+    0 2px 6px rgba(15, 23, 42, 0.04),
+    0 34px 86px -34px rgba(15, 23, 42, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    inset 0 -1px 0 rgba(15, 23, 42, 0.04);
+  --shelf-panel-shadow:
+    0 2px 6px rgba(15, 23, 42, 0.04),
+    0 18px 42px -20px rgba(15, 23, 42, 0.20),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    inset 0 -1px 0 rgba(15, 23, 42, 0.05);
+  --shelf-card-frame-bg: rgba(255, 255, 255, 0.42);
+  --shelf-card-frame-border: rgba(255, 255, 255, 0.78);
+  --shelf-card-shadow:
+    0 4px 12px -4px rgba(15, 23, 42, 0.14),
+    0 22px 46px -18px rgba(15, 23, 42, 0.24),
+    inset 0 1px 0 rgba(255, 255, 255, 0.88);
+  --shelf-card-center-shadow:
+    0 8px 22px -6px rgba(15, 23, 42, 0.18),
+    0 32px 68px -22px rgba(15, 23, 42, 0.30),
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    inset 0 -1px 0 rgba(15, 23, 42, 0.08);
+}
+
+.dark .shelf-cinema-scope {
+  --shelf-glass: linear-gradient(
+    155deg,
+    rgba(22, 31, 45, 0.56) 0%,
+    rgba(13, 19, 29, 0.40) 55%,
+    rgba(17, 25, 37, 0.52) 100%
+  );
+  --shelf-glass-strong: linear-gradient(
+    180deg,
+    rgba(24, 34, 48, 0.72) 0%,
+    rgba(14, 20, 30, 0.56) 100%
+  );
+  --shelf-glass-border: rgba(255, 255, 255, 0.14);
+  --shelf-hairline: rgba(241, 245, 249, 0.10);
+  --shelf-gold: #f0be58;
+  --shelf-stage-shadow:
+    0 4px 12px rgba(0, 0, 0, 0.32),
+    0 40px 96px -28px rgba(0, 0, 0, 0.74),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.45);
+  --shelf-panel-shadow:
+    0 4px 12px rgba(0, 0, 0, 0.28),
+    0 22px 48px -20px rgba(0, 0, 0, 0.68),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.42);
+  --shelf-card-frame-bg: rgba(255, 255, 255, 0.07);
+  --shelf-card-frame-border: rgba(255, 255, 255, 0.22);
+  --shelf-card-shadow:
+    0 8px 20px -6px rgba(0, 0, 0, 0.48),
+    0 26px 56px -18px rgba(0, 0, 0, 0.74),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  --shelf-card-center-shadow:
+    0 12px 28px -8px rgba(0, 0, 0, 0.56),
+    0 38px 82px -18px rgba(0, 0, 0, 0.86),
+    inset 0 1px 0 rgba(255, 255, 255, 0.34),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.55);
+}
+
+/* 整屏沉浸背景流光遮罩（浅色通透晨光玻璃 / 深色电影暗房） */
+.shelf-ambient-scrim {
+  background: linear-gradient(
+    155deg,
+    rgba(246, 250, 253, 0.70) 0%,
+    rgba(255, 255, 255, 0.50) 48%,
+    rgba(243, 247, 251, 0.76) 100%
+  );
+}
+
+.dark .shelf-ambient-scrim {
+  background: linear-gradient(
+    155deg,
+    rgba(9, 13, 20, 0.78) 0%,
+    rgba(11, 16, 24, 0.50) 48%,
+    rgba(8, 12, 18, 0.84) 100%
+  );
+}
+
+.shelf-glass-stage {
+  background: var(--shelf-glass);
+  border: 1px solid var(--shelf-glass-border);
+  box-shadow: var(--shelf-stage-shadow);
+  backdrop-filter: blur(22px) saturate(155%);
+  -webkit-backdrop-filter: blur(22px) saturate(155%);
+}
+
+.shelf-glass-panel {
+  background: var(--shelf-glass-strong);
+  border: 1px solid var(--shelf-glass-border);
+  box-shadow: var(--shelf-panel-shadow);
+  backdrop-filter: blur(24px) saturate(165%);
+  -webkit-backdrop-filter: blur(24px) saturate(165%);
+}
+
+.shelf-cf-viewport {
+  position: relative;
+}
+
+.shelf-cf-track {
+  position: relative;
+}
+
+.shelf-cf-card {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  isolation: isolate;
+  transition:
+    transform 600ms cubic-bezier(0.19, 1, 0.22, 1),
+    opacity 440ms cubic-bezier(0.22, 1, 0.36, 1),
+    filter 440ms ease;
+}
+
+/* 卡片底部与封面融为一体的彩色透光阴影（位于 isolate 内部 -z-10，零 Z-fighting 且绝不模糊主卡文字） */
+.shelf-card-aura {
+  position: absolute;
+  inset: 12% 5% -16% 5%;
+  z-index: -1;
+  border-radius: 22px;
+  pointer-events: none;
+  filter: blur(24px) saturate(1.7);
+  transform: translateY(10px) scale(0.92);
+  opacity: 0.26;
+  transition:
+    opacity 520ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 560ms cubic-bezier(0.19, 1, 0.22, 1);
+}
+
+.shelf-cf-card[data-center='true'] .shelf-card-aura {
+  opacity: 0.56;
+  transform: translateY(15px) scale(0.97);
+}
+
+.dark .shelf-cf-card[data-center='true'] .shelf-card-aura {
+  opacity: 0.72;
+}
+
+.shelf-cf-card[data-side-hover='true'] .shelf-card-aura {
+  opacity: 0.46;
+  transform: translateY(12px) scale(0.95);
+}
+
+/* 3.5px 透明折射玻璃倒角外框（移除外框 backdrop-filter 避免 Chromium 强制低分栅格化内部细读文字） */
+.shelf-cf-inner {
+  position: relative;
+  padding: 3.5px;
+  border-radius: 18px;
+  background: var(--shelf-card-frame-bg);
+  border: 1px solid var(--shelf-card-frame-border);
+  box-shadow: var(--shelf-card-shadow);
+  transition:
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 400ms ease,
+    border-color 280ms ease;
+}
+
+.shelf-cf-card[data-center='true'] .shelf-cf-inner {
+  box-shadow: var(--shelf-card-center-shadow);
+  border-color: rgba(255, 255, 255, 0.90);
+}
+
+.dark .shelf-cf-card[data-center='true'] .shelf-cf-inner {
+  border-color: rgba(255, 255, 255, 0.34);
+}
+
+.shelf-cf-card[data-side-hover='true'] .shelf-cf-inner {
+  border-color: rgba(255, 255, 255, 0.85);
+}
+
+.dark .shelf-cf-card[data-side-hover='true'] .shelf-cf-inner {
+  border-color: rgba(255, 255, 255, 0.32);
+}
+
+.shelf-cf-media {
+  position: relative;
+  border-radius: 14px;
+  overflow: hidden;
+  box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.08);
+}
+
+.dark .shelf-cf-media {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+/* 侧身牌悬停扫光（借鉴扇形收藏牌手感） */
+.shelf-card-foil {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    118deg,
+    transparent 20%,
+    rgba(255, 255, 255, 0.48) 48%,
+    transparent 74%
+  );
+  transform: translateX(-135%);
+  transition: transform 620ms cubic-bezier(0.22, 1, 0.36, 1);
+  mix-blend-mode: overlay;
+}
+
+.shelf-cf-card[data-side-hover='true'] .shelf-card-foil {
+  transform: translateX(135%);
+}
+
+/* 舞台中央柔和地面接触柔影 */
+.shelf-floor-glow {
+  background: radial-gradient(
+    ellipse 58% 72% at 50% 50%,
+    rgba(15, 23, 42, 0.13) 0%,
+    rgba(15, 23, 42, 0.04) 48%,
+    transparent 78%
+  );
+}
+
+.dark .shelf-floor-glow {
+  background: radial-gradient(
+    ellipse 58% 72% at 50% 50%,
+    rgba(0, 0, 0, 0.54) 0%,
+    rgba(45, 212, 191, 0.08) 48%,
+    transparent 78%
+  );
+}
+
+/* 隐藏底部磁吸卡轨横向滚动条 */
+.shelf-no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.shelf-no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

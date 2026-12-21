@@ -104,12 +104,12 @@ export const STATIONS: StationMeta[] = [
   },
   {
     id: 'library',
-    name: '笔记与 TIL',
+    name: '笔记与小记',
     enName: 'NOTES',
-    subtitle: '长文沉淀 · 今日小记',
+    subtitle: '随手小记 · 深度长文',
     line: 'explore',
     route: '/library',
-    description: '结构化技术/读书笔记与 5 分钟写完的 TIL 便签流。',
+    description: '几行灵感的随手小记，以及带目录结构的深度长文整理。',
   },
   {
     id: 'river',

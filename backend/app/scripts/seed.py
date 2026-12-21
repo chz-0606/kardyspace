@@ -11,6 +11,7 @@ from app.core.config import settings
 from app.core.database import LOCAL, SessionLocal, create_tables, now
 from app.core.security import hasher
 from app.models import CalendarItem, Entry, Photo, PhotoRoll, Resource, ShelfItem, Tag, User
+from app.schemas.public import CoverConfig
 from app.services.media_pipeline import save_media
 
 
@@ -24,6 +25,7 @@ def init_owner(db):
                 profile_json={"name": "Kardy", "tagline": "记录日常、光影与好奇心的个人数字空间",
                               "bio": "喜欢把日常片段、喜欢的电影书单、拍下的光影和顺手小工具装进同一个明亮的角落。",
                               "location": "中国 · 东八区",
+                              "cover": CoverConfig().model_dump(mode="json"),
                               "now": {"headline": "打磨个人数字空间，顺手整理今年的日程与私藏清单",
                                       "focus": ["给每一天留一点日程手帐与照片记忆", "整理书影音私藏与常用书签", "写点顺手的小工具"],
                                       "updated_at": now().astimezone(LOCAL).date().isoformat()},

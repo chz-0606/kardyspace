@@ -5,6 +5,7 @@ import type {
   CalendarColorKey,
   CalendarIconKey,
   CalendarKind,
+  CoverConfig,
   DropItem,
   EntryType,
   ExifPublic,
@@ -131,6 +132,14 @@ function buildDefaultStore(): MockCmsStore {
   };
 }
 
+function normalizeCoverConfig(cover?: Partial<CoverConfig> | null): CoverConfig {
+  return {
+    enabled: cover?.enabled ?? true,
+    show_ring: cover?.show_ring ?? false,
+    show_constellations: cover?.show_constellations ?? true,
+  };
+}
+
 function loadStore(): MockCmsStore {
   if (!IS_MOCK_MODE || typeof window === 'undefined') return buildDefaultStore();
   try {
@@ -138,8 +147,15 @@ function loadStore(): MockCmsStore {
     if (!raw) return buildDefaultStore();
     const parsed = JSON.parse(raw) as Partial<MockCmsStore>;
     const defaults = buildDefaultStore();
+    const mergedProfile: PublicProfile = parsed.profile
+      ? {
+          ...defaults.profile,
+          ...parsed.profile,
+          cover: normalizeCoverConfig(parsed.profile.cover),
+        }
+      : defaults.profile;
     return {
-      profile: parsed.profile ?? defaults.profile,
+      profile: mergedProfile,
       entries: Array.isArray(parsed.entries) ? parsed.entries : defaults.entries,
       rolls: Array.isArray(parsed.rolls) ? parsed.rolls : defaults.rolls,
       photos: Array.isArray(parsed.photos) ? parsed.photos : defaults.photos,
@@ -609,6 +625,8 @@ export interface SaveCalendarInput {
   public_countdown?: boolean;
 }
 
+const mockMediaUrls = new Map<number, string>();
+
 export const api = {
   resetMockData(): void {
     if (!IS_MOCK_MODE) return;
@@ -1008,6 +1026,14 @@ export const api = {
         if (payload.expected_version !== undefined && existing.version !== payload.expected_version) {
           throw new Error('版本冲突（409），请刷新后重试');
         }
+        const nextCoverId =
+          payload.cover_media_id !== undefined ? payload.cover_media_id : (existing.cover_media_id ?? null);
+        const nextCoverUrl =
+          payload.cover_media_id === null
+            ? null
+            : payload.cover_media_id !== undefined
+              ? (mockMediaUrls.get(payload.cover_media_id) ?? existing.cover_url)
+              : existing.cover_url;
         const updated: OwnerEntry = payload.stage_draft_only
           ? {
               ...existing,
@@ -1024,7 +1050,8 @@ export const api = {
               content_md: payload.content_md,
               draft_content_md:
                 payload.draft_content_md !== undefined ? payload.draft_content_md : existing.draft_content_md,
-              cover_media_id: payload.cover_media_id ?? existing.cover_media_id ?? null,
+              cover_media_id: nextCoverId,
+              cover_url: nextCoverUrl,
               media_ids: payload.media_ids ?? existing.media_ids ?? [],
               maturity: payload.maturity ?? existing.maturity ?? 'seed',
               visibility: safeVisibility,
@@ -1053,7 +1080,7 @@ export const api = {
         title: payload.title,
         summary: payload.summary,
         content_md: payload.content_md,
-        cover_url: null,
+        cover_url: payload.cover_media_id ? (mockMediaUrls.get(payload.cover_media_id) ?? null) : null,
         cover_media_id: payload.cover_media_id ?? null,
         media_ids: payload.media_ids ?? [],
         maturity: payload.maturity ?? 'seed',
@@ -1078,13 +1105,14 @@ export const api = {
     }
 
     if (payload.id && payload.stage_draft_only) {
-      return apiFetch<OwnerEntry>(`/api/owner/entries/${payload.id}`, {
+      const staged = await apiFetch<OwnerEntry>(`/api/owner/entries/${payload.id}`, {
         method: 'PATCH',
         body: JSON.stringify({
           draft_content_md: payload.draft_content_md ?? payload.content_md,
           expected_version: payload.expected_version ?? 1,
         }),
       });
+      return { ...staged, cover_url: staged.cover_url ? resolveMediaUrl(staged.cover_url) : null };
     }
 
     const baseBody: Record<string, unknown> = {
@@ -1105,19 +1133,19 @@ export const api = {
     if (payload.cover_media_id !== undefined) baseBody.cover_media_id = payload.cover_media_id;
     if (payload.media_ids !== undefined) baseBody.media_ids = payload.media_ids;
 
-    if (payload.id) {
-      return apiFetch<OwnerEntry>(`/api/owner/entries/${payload.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({
-          ...baseBody,
-          expected_version: payload.expected_version ?? 1,
-        }),
-      });
-    }
-    return apiFetch<OwnerEntry>('/api/owner/entries', {
-      method: 'POST',
-      body: JSON.stringify(baseBody),
-    });
+    const saved = payload.id
+      ? await apiFetch<OwnerEntry>(`/api/owner/entries/${payload.id}`, {
+          method: 'PATCH',
+          body: JSON.stringify({
+            ...baseBody,
+            expected_version: payload.expected_version ?? 1,
+          }),
+        })
+      : await apiFetch<OwnerEntry>('/api/owner/entries', {
+          method: 'POST',
+          body: JSON.stringify(baseBody),
+        });
+    return { ...saved, cover_url: saved.cover_url ? resolveMediaUrl(saved.cover_url) : null };
   },
 
   async deleteOwnerEntry(id: number): Promise<void> {
@@ -1214,8 +1242,10 @@ export const api = {
     }
     if (IS_MOCK_MODE) {
       const { dataUrl, width, height, sizeBytes } = await compressImageInBrowser(file);
+      const id = Date.now() + Math.floor(Math.random() * 1000);
+      mockMediaUrls.set(id, dataUrl);
       return {
-        id: Date.now() + Math.floor(Math.random() * 1000),
+        id,
         usage_type: usageType,
         visibility,
         mime_type: 'image/jpeg',
@@ -1708,6 +1738,7 @@ export const api = {
           category: g.category.trim(),
           items: g.items.filter((it) => it.name.trim()),
         })),
+      ...(profile.cover ? { cover: normalizeCoverConfig(profile.cover) } : {}),
     };
 
     if (IS_MOCK_MODE) {

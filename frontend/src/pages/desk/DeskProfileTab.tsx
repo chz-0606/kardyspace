@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
-import { Download, KeyRound, LogOut, Plus, RotateCcw, Save, Sliders, Trash2 } from 'lucide-react';
+import { Download, Eye, KeyRound, LogOut, Plus, RotateCcw, Save, Sliders, Sparkles, Trash2 } from 'lucide-react';
 import { api, IS_MOCK_MODE } from '@/lib/api';
 import { getTodayIso } from '@/lib/date';
 import { useAuth } from '@/hooks/useAuth';
-import type { PublicProfile } from '@/types/api';
+import { DEFAULT_COVER_CONFIG, normalizeCoverConfig, preloadCoverStage, useCover } from '@/hooks/useCover';
+import type { CoverConfig, PublicProfile } from '@/types/api';
 
 interface DeskProfileTabProps {
   profile: PublicProfile | null;
@@ -13,7 +14,10 @@ interface DeskProfileTabProps {
 
 export function DeskProfileTab({ profile, onChanged, onError }: DeskProfileTabProps) {
   const { logoutAll } = useAuth();
-  const [draft, setDraft] = useState<PublicProfile | null>(profile);
+  const { replayCover, syncCoverConfig } = useCover();
+  const [draft, setDraft] = useState<PublicProfile | null>(() =>
+    profile ? { ...structuredClone(profile), cover: normalizeCoverConfig(profile.cover) } : null,
+  );
   const [saving, setSaving] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
 
@@ -23,23 +27,35 @@ export function DeskProfileTab({ profile, onChanged, onError }: DeskProfileTabPr
   const [changingPwd, setChangingPwd] = useState(false);
 
   useEffect(() => {
-    if (profile) setDraft(structuredClone(profile));
+    if (profile) {
+      setDraft({ ...structuredClone(profile), cover: normalizeCoverConfig(profile.cover) });
+    }
   }, [profile]);
 
   if (!draft) return null;
+
+  const coverDraft: CoverConfig = normalizeCoverConfig(draft.cover);
+  const patchCover = (patch: Partial<CoverConfig>) => {
+    setDraft({
+      ...draft,
+      cover: { ...coverDraft, ...patch },
+    });
+  };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
     try {
-      await api.updateOwnerProfile({
+      const updated = await api.updateOwnerProfile({
         ...draft,
+        cover: coverDraft,
         now: {
           ...draft.now,
           updated_at: getTodayIso(),
         },
       });
-      onChanged('已更新站点名片、/now 近况与 /uses 清单（首页与关于页已同步）');
+      syncCoverConfig(normalizeCoverConfig(updated.cover ?? coverDraft));
+      onChanged('已更新站点名片、开屏封面设置、/now 近况与 /uses 清单（全站已同步）');
     } catch (err) {
       onError(err instanceof Error ? err.message : '保存个人资料失败');
     } finally {
@@ -84,6 +100,7 @@ export function DeskProfileTab({ profile, onChanged, onError }: DeskProfileTabPr
 
   const handleResetDemo = () => {
     api.resetMockData();
+    syncCoverConfig(DEFAULT_COVER_CONFIG);
     setConfirmReset(false);
     onChanged('已恢复本地演示初始数据');
   };
@@ -91,6 +108,79 @@ export function DeskProfileTab({ profile, onChanged, onError }: DeskProfileTabPr
   return (
     <div className="space-y-5">
       <form onSubmit={handleSave} className="space-y-5">
+        {/* 开屏封面与 3D 冰晶星环设置（置顶直达，支持立即预览与一键保存） */}
+        <div className="glass-card rounded-2xl p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-bold text-ink inline-flex items-center gap-1.5">
+                <Sparkles className="w-4 h-4 text-life" /> 开屏封面与 3D 冰晶星环（越过晨昏线）
+              </h2>
+              <p className="text-xs text-muted mt-0.5">
+                每个新标签页首次访问首页自动呈现一次；白昼为高空破晓晨雾降落，18:00 后或系统深色下自动呈现深空星夜。
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onMouseEnter={preloadCoverStage}
+                onFocus={preloadCoverStage}
+                onClick={() => replayCover(coverDraft)}
+                className="min-h-[34px] px-3.5 py-1.5 rounded-xl bg-life-soft text-life border border-life/30 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:opacity-90"
+              >
+                <Eye className="w-3.5 h-3.5" /> 立即预览当前效果
+              </button>
+              <button
+                type="submit"
+                disabled={saving}
+                className="min-h-[34px] px-3.5 py-1.5 rounded-xl bg-ink text-canvas text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:opacity-90 disabled:opacity-60"
+              >
+                <Save className="w-3.5 h-3.5" /> {saving ? '保存中...' : '保存封面设置'}
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+            <label className="flex items-start justify-between gap-3 rounded-xl border border-line bg-surface-solid/75 p-3.5 cursor-pointer">
+              <div className="space-y-0.5">
+                <div className="font-semibold text-ink">启用动态开屏封面</div>
+                <div className="text-muted leading-relaxed">新标签页首进首页时展示，关闭后直接进入主页。</div>
+              </div>
+              <input
+                type="checkbox"
+                checked={coverDraft.enabled}
+                onChange={(e) => patchCover({ enabled: e.target.checked })}
+                className="mt-1 h-4 w-4 accent-[var(--accent-life)] cursor-pointer shrink-0"
+              />
+            </label>
+
+            <label className="flex items-start justify-between gap-3 rounded-xl border border-line bg-surface-solid/75 p-3.5 cursor-pointer">
+              <div className="space-y-0.5">
+                <div className="font-semibold text-ink">展示 3D 冰晶星环</div>
+                <div className="text-muted leading-relaxed">开启后在行星四周渲染高写实 Cassini 冰晶微环与柔和半影。</div>
+              </div>
+              <input
+                type="checkbox"
+                checked={coverDraft.show_ring}
+                onChange={(e) => patchCover({ show_ring: e.target.checked })}
+                className="mt-1 h-4 w-4 accent-[var(--accent-life)] cursor-pointer shrink-0"
+              />
+            </label>
+
+            <label className="flex items-start justify-between gap-3 rounded-xl border border-line bg-surface-solid/75 p-3.5 cursor-pointer">
+              <div className="space-y-0.5">
+                <div className="font-semibold text-ink">展示写实天文星图</div>
+                <div className="text-muted leading-relaxed">在深空区域渲染星等分级亮星与抽丝演化光学细丝。</div>
+              </div>
+              <input
+                type="checkbox"
+                checked={coverDraft.show_constellations}
+                onChange={(e) => patchCover({ show_constellations: e.target.checked })}
+                className="mt-1 h-4 w-4 accent-[var(--accent-life)] cursor-pointer shrink-0"
+              />
+            </label>
+          </div>
+        </div>
+
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           <div className="lg:col-span-6 glass-card rounded-2xl p-5 space-y-3.5">
             <h2 className="text-sm font-bold text-ink">基本信息（首页 &amp; 关于页）</h2>

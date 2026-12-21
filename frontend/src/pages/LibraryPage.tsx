@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { m } from 'motion/react';
-import { ArrowLeft, BookOpen, RefreshCw, Tag } from 'lucide-react';
+import { ArrowLeft, BookOpen, Plus, RefreshCw, Tag } from 'lucide-react';
 import { api } from '@/lib/api';
+import { useAuth } from '@/hooks/useAuth';
 import { PAGE_TRANSITION } from '@/lib/motion';
 import { renderSafeMarkdown } from '@/lib/sanitize';
 import { formatCnDate, MATURITY_META } from '@/lib/utils';
@@ -19,6 +20,7 @@ const PAGE_SIZE = 12;
  */
 export default function LibraryPage() {
   const { slug } = useParams();
+  const { authenticated } = useAuth();
   const [entries, setEntries] = useState<PublicEntrySummary[]>([]);
   const [total, setTotal] = useState(0);
   const [allTags, setAllTags] = useState<string[]>([]);
@@ -176,7 +178,7 @@ export default function LibraryPage() {
             <header className="space-y-3 pb-5 border-b border-line">
               <div className="flex flex-wrap items-center gap-2 text-xs">
                 <span className="px-2.5 py-0.5 rounded-full bg-explore-soft text-explore font-semibold">
-                  {detail.entry_type === 'til' ? 'TIL · 今日小记' : '长笔记'}
+                  {detail.entry_type === 'til' ? '随手小记' : '深度长文'}
                 </span>
                 {mInfo && (
                   <span className="px-2.5 py-0.5 rounded-full bg-life-soft text-life font-medium">
@@ -199,6 +201,10 @@ export default function LibraryPage() {
                 </div>
               )}
             </header>
+
+            {detail.cover_url && (
+              <img src={detail.cover_url} alt={detail.title} className="w-full rounded-xl border border-line" />
+            )}
 
             <SafeMarkdown content={detail.content_md} />
 
@@ -236,35 +242,53 @@ export default function LibraryPage() {
       <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
           <span className="text-xs font-mono text-explore inline-flex items-center gap-1.5">
-            <BookOpen className="w-3.5 h-3.5" /> NOTES &amp; TIL · 笔记与小记
+            <BookOpen className="w-3.5 h-3.5" /> NOTES · 笔记与小记
           </span>
           <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-ink mt-1">
-            笔记与 TIL 便签流
+            笔记与随手小记
           </h1>
           <p className="text-sm text-muted mt-1">
-            不需要写成长篇大论才敢发布——几行灵感、一个知识点或一次排查记录，也能做成清爽卡片存下来。
+            不需要写成长篇大论才敢发布——几行灵感、一个知识点或一篇深度整理，都能清楚归档在这里。
           </p>
         </div>
 
-        <div className="inline-flex rounded-xl border border-line bg-surface p-1 text-xs shrink-0">
-          {(
-            [
-              ['all', '全部'],
-              ['note', '长笔记'],
-              ['til', 'TIL 小记'],
-            ] as const
-          ).map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              onClick={() => setTab(key)}
-              className={`min-h-[34px] px-3 py-1 rounded-lg font-medium cursor-pointer transition-colors ${
-                tab === key ? 'bg-ink text-canvas' : 'text-muted hover:text-ink'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {authenticated && (
+            <>
+              <Link
+                to="/desk/write?new=til"
+                className="min-h-[36px] px-3 py-1.5 rounded-xl bg-explore-soft border border-explore/30 text-explore text-xs font-semibold inline-flex items-center gap-1 hover:opacity-90"
+              >
+                <Plus className="w-3.5 h-3.5" /> 写小记
+              </Link>
+              <Link
+                to="/desk/write?new=note"
+                className="min-h-[36px] px-3 py-1.5 rounded-xl bg-life-soft border border-life/30 text-life text-xs font-semibold inline-flex items-center gap-1 hover:opacity-90"
+              >
+                <Plus className="w-3.5 h-3.5" /> 写长文
+              </Link>
+            </>
+          )}
+          <div className="inline-flex rounded-xl border border-line bg-surface p-1 text-xs">
+            {(
+              [
+                ['all', '全部'],
+                ['til', '随手小记'],
+                ['note', '深度长文'],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setTab(key)}
+                className={`min-h-[34px] px-3 py-1 rounded-lg font-medium cursor-pointer transition-colors ${
+                  tab === key ? 'bg-ink text-canvas' : 'text-muted hover:text-ink'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
         </div>
       </header>
 
@@ -320,18 +344,36 @@ export default function LibraryPage() {
       ) : entries.length === 0 ? (
         <div className="glass-card rounded-2xl p-10 text-center space-y-3">
           <p className="text-sm text-muted">当前筛选条件下暂无公开笔记。</p>
-          {(tab !== 'all' || activeTag !== 'all') && (
-            <button
-              type="button"
-              onClick={() => {
-                setTab('all');
-                setActiveTag('all');
-              }}
-              className="min-h-[36px] px-4 py-1.5 rounded-xl bg-ink text-canvas text-xs font-semibold cursor-pointer"
-            >
-              查看全部笔记
-            </button>
-          )}
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            {(tab !== 'all' || activeTag !== 'all') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setTab('all');
+                  setActiveTag('all');
+                }}
+                className="min-h-[36px] px-4 py-1.5 rounded-xl bg-ink text-canvas text-xs font-semibold cursor-pointer"
+              >
+                查看全部笔记
+              </button>
+            )}
+            {authenticated && (
+              <>
+                <Link
+                  to="/desk/write?new=til"
+                  className="min-h-[36px] px-4 py-1.5 rounded-xl bg-explore-soft text-explore text-xs font-semibold inline-flex items-center gap-1"
+                >
+                  <Plus className="w-3.5 h-3.5" /> 写随手小记
+                </Link>
+                <Link
+                  to="/desk/write?new=note"
+                  className="min-h-[36px] px-4 py-1.5 rounded-xl bg-life-soft text-life text-xs font-semibold inline-flex items-center gap-1"
+                >
+                  <Plus className="w-3.5 h-3.5" /> 写深度长文
+                </Link>
+              </>
+            )}
+          </div>
         </div>
       ) : (
         <>
@@ -341,7 +383,7 @@ export default function LibraryPage() {
               return (
                 <Link key={item.slug} to={`/library/${item.slug}`} className="block">
                   <TicketCard
-                    badge={item.entry_type === 'til' ? 'TIL · 今日小记' : '长笔记'}
+                    badge={item.entry_type === 'til' ? '随手小记' : '深度长文'}
                     tone={item.entry_type === 'til' ? 'explore' : 'life'}
                     date={item.occurred_at}
                     title={item.title}
